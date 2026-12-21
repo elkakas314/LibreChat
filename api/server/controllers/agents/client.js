@@ -2852,6 +2852,10 @@ class AgentClient extends BaseClient {
      * Memory context is handled separately and applied per-agent based on config.
      */
     const sharedRunContextParts = [];
+    // Only the host's authenticated admission middleware can set this request property.
+    const verifiedResultContext=this.options.req._nostromoVerifiedResultContext;
+    if(typeof verifiedResultContext==='string'&&verifiedResultContext.length<=2048)
+      sharedRunContextParts.push(verifiedResultContext);
     const [augmentedPrompt, [memories, configServers], agentScopedContext] = await Promise.all([
       this.contextHandlers?.createContext(),
       earlySharedContextPromise,
@@ -3016,7 +3020,9 @@ class AgentClient extends BaseClient {
         const agentMemoryContext = formatMemoryContext(
           agentHasMemory ? partitionMemories?.withKeys : partitionMemories?.withoutKeys,
         );
-        if (agentMemoryContext) {
+        if (agentMemoryContext &&
+            Buffer.byteLength(agentMemoryContext, 'utf8') <= 2048 &&
+            (await countTokens(agentMemoryContext)) <= 512) {
           agentRunContextParts.push(agentMemoryContext);
         }
       }
@@ -5976,6 +5982,18 @@ class AgentClient extends BaseClient {
 
     const appConfig = req.config;
     let endpoint = agent.endpoint;
+
+    if (
+      agent.model_parameters?.siwcOAuthTransport === true &&
+      agent.model_parameters?.apiKey === 'siwc-managed-no-secret' &&
+      agent.model_parameters?.model === 'gpt-6-luna' &&
+      typeof agent.model_parameters?.configuration?.fetch === 'function'
+    ) {
+      logger.debug(
+        '[api/server/controllers/agents/client.js #titleConvo] Skipping separate title generation for SIWC transport',
+      );
+      return;
+    }
 
     /** @type {import('@librechat/agents').ClientOptions} */
     let clientOptions = {

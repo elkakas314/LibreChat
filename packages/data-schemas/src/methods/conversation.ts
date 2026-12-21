@@ -56,6 +56,7 @@ const ACTOR_CHECKPOINT_FIELDS = [
   'agentEventActorCleanup',
   'agentEventActorReconciliations',
   'agentEventActorSuspension',
+  'nostromoObjectiveAgreement',
 ] as const;
 
 function stripActorCheckpointFields(record: Record<string, unknown>): void {

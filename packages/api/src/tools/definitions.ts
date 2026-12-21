@@ -129,7 +129,9 @@ export async function loadToolDefinitions(
     agentId,
     tools,
     toolOptions = {},
-    deferredToolsEnabled = false,
+    deferredToolsEnabled = Object.values(toolOptions).some(
+      (options) => options?.defer_loading === true,
+    ),
     programmaticToolsEnabled = false,
     codeExecutionEnabled = false,
     codeExecutionContext,

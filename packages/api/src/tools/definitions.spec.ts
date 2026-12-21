@@ -384,6 +384,29 @@ describe('definitions.ts', () => {
         },
       };
 
+      it('enables deferred MCP tool search when the agent opts in per tool', async () => {
+        mockGetOrFetchMCPServerTools.mockResolvedValueOnce(serverTools);
+
+        const result = await loadToolDefinitions(
+          {
+            userId: 'user-123',
+            agentId: 'agent-123',
+            tools: [mcpToolName],
+            toolOptions: { [mcpToolName]: { defer_loading: true } },
+          },
+          {
+            getOrFetchMCPServerTools: mockGetOrFetchMCPServerTools,
+            isBuiltInTool: mockIsBuiltInTool,
+          },
+        );
+
+        expect(result.hasDeferredTools).toBe(true);
+        expect(result.toolRegistry.get(mcpToolName)?.defer_loading).toBe(true);
+        expect(result.toolDefinitions.some((definition) => definition.name === 'tool_search')).toBe(
+          true,
+        );
+      });
+
       it('does not add Bash PTC definitions unless both code and programmatic capabilities are enabled', async () => {
         mockGetOrFetchMCPServerTools.mockResolvedValueOnce(serverTools);
 

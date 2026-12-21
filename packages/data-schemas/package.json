@@ -34,13 +34,18 @@
   ],
   "scripts": {
     "clean": "rimraf dist",
-    "build": "npm run clean && tsdown",
-    "build:watch": "tsdown --watch",
-    "test": "jest --coverage --watch",
-    "test:ci": "jest --coverage --ci",
+    "build": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run build:raw",
+    "build:watch": "node ../../scripts/nostromo-resource-runner.mjs --require src -- npm run build:watch:raw",
+    "test": "node ../../scripts/nostromo-resource-runner.mjs --require src -- npm run test:raw",
+    "test:ci": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run test:ci:raw",
     "verify": "npm run test:ci",
     "b:clean": "bun run rimraf dist",
-    "b:build": "bun run b:clean && bun run tsdown"
+    "b:build": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run b:build:raw",
+    "build:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'npm run clean && tsdown'",
+    "test:raw": "node ../../scripts/nostromo-resource-runner.mjs --require src -- /bin/sh -c 'jest --coverage --watch'",
+    "test:ci:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'jest --coverage --ci'",
+    "build:watch:raw": "node ../../scripts/nostromo-resource-runner.mjs --require src -- /bin/sh -c 'tsdown --watch'",
+    "b:build:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'bun run b:clean && bun run tsdown'"
   },
   "repository": {
     "type": "git",

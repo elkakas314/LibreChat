@@ -207,6 +207,7 @@ export default defineConfig(({ command }) => ({
   ],
   optimizeDeps: {
     include: [
+      '@librechat/vx',
       'vite-plugin-node-polyfills/shims/buffer',
       'vite-plugin-node-polyfills/shims/process',
       'vite-plugin-node-polyfills/shims/global',

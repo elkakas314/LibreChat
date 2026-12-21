@@ -73,7 +73,7 @@ const initializeOAuthReconnectManager = require('./services/initializeOAuthRecon
 const { capabilityContextMiddleware } = require('./middleware/roles/capabilities');
 const createValidateImageRequest = require('./middleware/validateImageRequest');
 const { initializeGitHubSkillSync } = require('./services/Skills/sync');
-const { initializeAgentTriggerService } = require('./services/Agents/triggers');
+const { initializeAgentTriggerService, configureReceiptDiagnostic, enqueueAgentTrigger, getAgentTriggerDelivery } = require('./services/Agents/triggers');
 const { resumeAgentEventDetachedAction } = require('./services/Agents/detachedActionResume');
 const { initializeScheduleEngine, recordExpiredScheduleApproval } = require('./services/Schedules');
 const { jwtLogin, ldapLogin, passportLogin } = require('~/strategies');
@@ -103,7 +103,11 @@ const host = HOST || 'localhost';
 const trusted_proxy = Number(TRUST_PROXY) || 1; /* trust first proxy by default */
 
 const app = express();
+// NOSTROMO_SIWC_ROUTE_MOUNT_V1
+const { initializeNostromoSiwc } = require('./nostromo-siwc-bootstrap.cjs');
 app.locals.codeApiUploadRegistry = createCodeApiUploadRegistry();
+// NOSTROMO_SIWC_ROUTE_MOUNT_V1
+initializeNostromoSiwc(app);
 let serverReady = false;
 /** @type {import('@librechat/api').ScheduleEngineState} */
 let scheduleEngineState = 'starting';
@@ -339,6 +343,18 @@ const startServer = async () => {
   app.use('/api/agents/chat', agentStartupIngressMiddleware);
   app.use(metricsMiddleware);
   app.use(noIndex);
+  /* NOSTROMO_WHATSAPP_RAW_WEBHOOK_V1: register before express.json consumes the body. */
+  if (process.env.NOSTROMO_WHATSAPP_ENABLED === '1') {
+    const { mountConfiguredWhatsAppWebhook } = require('./native-whatsapp-ingress.cjs');
+    const { acceptWhatsAppWebhook, whatsappNotification } = require('@librechat/vx/dist/src/adapters/whatsappInbound.js');
+    const { buildAgentEventDelivery } = require('@librechat/vx/dist/src/events/agentEvents.js');
+    const { createAgentTriggerEnvelope, getAgentTriggerIdempotencyKey } = require('@librechat/api');
+    mountConfiguredWhatsAppWebhook({ app, express, env: process.env, acceptWhatsAppWebhook,
+      whatsappNotification, buildAgentEventDelivery, createAgentTriggerEnvelope,
+      getAgentTriggerIdempotencyKey, enqueueAgentTrigger, getAgentTriggerDelivery });
+  } else {
+    require('./native-whatsapp-ingress.cjs').mountDisabledWhatsAppReadback(app);
+  }
   app.use(express.json({ limit: '3mb' }));
   app.use(express.urlencoded({ extended: true, limit: '3mb' }));
   app.use(handleJsonParseError);
@@ -421,6 +437,254 @@ const startServer = async () => {
   app.use('/api/search', routes.search);
   app.use('/api/messages', routes.messages);
   app.use('/api/convos', routes.convos);
+
+  /* NOSTROMO_E5_OBJECTIVE_AGREEMENT_ROUTE_V1 */
+  {
+    const objectiveRuntime = path.resolve(__dirname, '../../../nostromo/runtime/e5-metrics-20261121-r1');
+    const { createObjectiveAgreementRouter, createOwnedTurnInterpreter: createBaseOwnedTurnInterpreter } = require(path.join(objectiveRuntime, 'objective-agreement-api.cjs'));
+    const { NativeObjectiveAgreement, mongoConversationAgreementStore, createOwnedUserMessageReader } =
+      require(path.join(objectiveRuntime, 'src/librechat/nativeObjectiveAgreement.js'));
+    const { createOwnedTurnInterpreterWithDirectoryLimit, guardDirectoryObjectiveAgreement, validateDirectoryProposal } =
+      require('./nostromo-objective-proposal-adapter.cjs');
+    const { argumentCommitment: directoryArgumentCommitment } = require(path.join(objectiveRuntime, 'src/cockpit/governedMcpDispatch.js'));
+    const directoryCwd = require(path.join(objectiveRuntime, 'src/librechat/nativeMetricsExecution.js')).METRICS_CWD;
+    const interpretSavedLocalRead = require('@librechat/vx/dist/src/intent/intentInterpreter.js').interpretSavedLocalRead;
+    const createOwnedTurnInterpreter = (options) => createOwnedTurnInterpreterWithDirectoryLimit(
+      createBaseOwnedTurnInterpreter(options), options,
+    );
+    const directoryMessagesFor = () => mongoose.connection.db?.collection('messages') ?? null;
+    const interpretTurnFor = createOwnedTurnInterpreter({ messagesFor: directoryMessagesFor, interpretSavedLocalRead });
+    const validateOwnedDirectoryPlan = (scope, plan) => validateDirectoryProposal({
+      scope, plan, interpretDiscoveryTurn: interpretTurnFor, expectedCwd: directoryCwd, argumentCommitment: directoryArgumentCommitment,
+    });
+    const { requireJwtAuth } = require('./middleware');
+    const objectiveServiceFor = () => {
+      const collection = mongoose.connection.db?.collection('conversations');
+      if (!collection) return null;
+      return guardDirectoryObjectiveAgreement(
+        new NativeObjectiveAgreement(mongoConversationAgreementStore(collection)),
+        { validateProposal: validateOwnedDirectoryPlan },
+      );
+    };
+    /* NOSTROMO_SEMANTIC_HOST_PRODUCER_V1 */
+    const { createNativeSemanticTurnReader, registerNativeSemanticTurnReader } =
+      require('@librechat/vx/dist/src/librechat/nativeObjectiveAgreement.js');
+    registerNativeSemanticTurnReader(app, createNativeSemanticTurnReader({
+      agentId: 'agent_9ex2a9buul2cwzyo',
+      agreementsFor: objectiveServiceFor,
+      messagesFor: directoryMessagesFor,
+    }));
+
+    const { createNativeStatusExecutor } = require(path.join(objectiveRuntime, 'native-status-runtime.cjs'));
+    const { createNativeMcpStatusPort } = require(path.join(objectiveRuntime, 'native-mcp-status-port.cjs'));
+    const { NativeObjectiveReceiptStore } = require(path.join(objectiveRuntime, 'src/librechat/nativeObjectiveReceipts.js'));
+    const { executeNativeStatus } = require(path.join(objectiveRuntime, 'src/librechat/nativeStatusExecution.js'));
+    const mcpServices = require('./services/MCP');
+    const { getMCPManager, getMCPServersRegistry, getFlowStateManager } = require('../config');
+    const { getLogStores } = require('../cache');
+    const { CacheKeys } = require('librechat-data-provider');
+    const executeStatusFor = createNativeStatusExecutor({
+      serviceFor: objectiveServiceFor, collectionFor: () => mongoose.connection.db?.collection('conversations'),
+      services: mcpServices, managerFor: getMCPManager, registryFor: getMCPServersRegistry,
+      flowManagerFor: () => getFlowStateManager(getLogStores(CacheKeys.FLOWS)),
+      expectedCommand: '/home/elkakas314/librechat/nostromo/bin/nostromo-mcp-wrapper.sh',
+      createPort: createNativeMcpStatusPort, ReceiptStore: NativeObjectiveReceiptStore, executeNativeStatus,
+    });
+    // NOSTROMO E5 fixed authenticated R0 metrics lane, no user-selected command.
+    const { createNativeMetricsExecutor } = require(path.join(objectiveRuntime, 'native-metrics-runtime.cjs'));
+    const { createNativeMcpMetricsPort } = require(path.join(objectiveRuntime, 'native-mcp-metrics-port.cjs'));
+    const { NativeObjectiveDispatchLedger } = require(path.join(objectiveRuntime, 'src/librechat/nativeObjectiveDispatchLedger.js'));
+    const { executeNativeMetrics, METRICS_CWD } = require(path.join(objectiveRuntime, 'src/librechat/nativeMetricsExecution.js'));
+    const executeMetricsFor = createNativeMetricsExecutor({
+      serviceFor: objectiveServiceFor, collectionFor: () => mongoose.connection.db?.collection('conversations'),
+      services: mcpServices, managerFor: getMCPManager, registryFor: getMCPServersRegistry,
+      flowManagerFor: () => getFlowStateManager(getLogStores(CacheKeys.FLOWS)),
+      expectedCommand: '/home/elkakas314/librechat/nostromo/bin/nostromo-mcp-wrapper.sh',
+      expectedCwd: METRICS_CWD,
+      createPort: createNativeMcpMetricsPort, ReceiptStore: NativeObjectiveReceiptStore,
+      Ledger: NativeObjectiveDispatchLedger, executeNativeMetrics,
+    });
+
+    const { createNativeReadTurnRuntime, createNativeReadTurnAgentRunner } = require(path.join(objectiveRuntime, 'native-read-turn-runtime.cjs'));
+    const { createNativeArgumentPresentationStore, executeNativeConfirmedTurnTool } =
+      require(path.join(objectiveRuntime, 'src/librechat/nativeGovernedExecution.js'));
+    const { argumentCommitment, validateToolArguments } =
+      require(path.join(objectiveRuntime, 'src/cockpit/governedMcpDispatch.js'));
+    const runNativeAgent = createNativeReadTurnAgentRunner({
+        ...require('@librechat/agents'),
+        ...require('@librechat/agents/langchain/messages'),
+        ...require('@librechat/agents/langchain/tools'),
+        z: require('zod').z,
+        createRouteReader: require('@librechat/vx/dist/src/llm/nativeOllamaHostRouteInput.js').createNativeOllamaHostRouteInputReader,
+        createBindingResolver: require('@librechat/vx/dist/src/llm/nativeOllamaAgentClientBinding.js').createNativeOllamaAgentClientRunBindingResolver,
+        readDiagnosticReceipt: async (scope, ref) => {
+          const collection=mongoose.connection.db?.collection('conversations');
+          const agreements=objectiveServiceFor();
+          if(!collection||!agreements)return null;
+          const history=await new NativeObjectiveReceiptStore(collection,agreements).history(scope);
+          if(history?.status!=='READ_OK'||history.authority!==false||history.conversationId!==scope.conversationId)return null;
+          const matches=history.items.filter(item=>item.receiptRef===ref);
+          return matches.length===1?matches[0]:null;
+        },
+      });
+    let receiptDiagnosticRuntime;
+    if(process.env.NOSTROMO_RECEIPT_DIAGNOSTIC_ENABLED==='1'){
+      const {createReceiptDiagnosticRuntime}=require(path.join(objectiveRuntime,'native-receipt-diagnostic-runtime.cjs'));
+      const {consumeReceiptDiagnostic}=require(path.join(objectiveRuntime,'src/librechat/nativeReceiptDiagnostic.js'));
+      const {buildReceiptFeedbackDelivery,publishReceiptFeedback}=require(path.join(objectiveRuntime,'src/events/agentEvents.js'));
+      const {createAgentTriggerEnvelope,getAgentTriggerIdempotencyKey,AgentTriggerExecutionError,AgentTriggerDeliveryDeferredError}=require('@librechat/api');
+      receiptDiagnosticRuntime=createReceiptDiagnosticRuntime({
+        receiptsFor: async ()=>{
+          const collection=mongoose.connection.db?.collection('conversations');
+          const agreements=objectiveServiceFor();
+          return collection&&agreements?new NativeObjectiveReceiptStore(collection,agreements):null;
+        },
+        buildReceiptFeedbackDelivery,publishReceiptFeedback,consumeReceiptDiagnostic,
+        createAgentTriggerEnvelope,getAgentTriggerIdempotencyKey,AgentTriggerExecutionError,AgentTriggerDeliveryDeferredError,
+        run:runNativeAgent,enqueue:enqueueAgentTrigger,readDelivery:getAgentTriggerDelivery,
+      });
+      const {createReceiptDiagnosticRecovery}=require(path.join(objectiveRuntime,'native-receipt-diagnostic-recovery.cjs'));
+      const recovery=createReceiptDiagnosticRecovery({
+        collectionFor:()=>mongoose.connection.db?.collection('conversations'),
+        publish:receiptDiagnosticRuntime.publish,
+        isPrincipalActive:require('~/models').isAgentTriggerPrincipalActive,
+      });
+      receiptDiagnosticRuntime={...receiptDiagnosticRuntime,...recovery};
+      configureReceiptDiagnostic(receiptDiagnosticRuntime);
+    }
+    const readTurnRuntime = createNativeReadTurnRuntime({
+      serviceFor: objectiveServiceFor, collectionFor: () => mongoose.connection.db?.collection('conversations'),
+      readOwnedUserMessage: createOwnedUserMessageReader(() => mongoose.connection.db?.collection('messages') ?? null),
+      services: mcpServices, managerFor: getMCPManager, registryFor: getMCPServersRegistry,
+      flowManagerFor: () => getFlowStateManager(getLogStores(CacheKeys.FLOWS)),
+      expectedCommand: '/home/elkakas314/librechat/nostromo/bin/nostromo-mcp-wrapper.sh',
+      expectedCwd: METRICS_CWD, createPresentation: createNativeArgumentPresentationStore,
+      executeConfirmedTurn: executeNativeConfirmedTurnTool, argumentCommitment, validateToolArguments,
+      ReceiptStore: NativeObjectiveReceiptStore,
+      Ledger: NativeObjectiveDispatchLedger,
+      discoverSemanticTools: require(path.join(objectiveRuntime, 'src/intent/nostromoDecisionBridge.js')).discoverSemanticTools,
+      composeWorkflowPreview: require(path.join(objectiveRuntime, 'src/cockpit/planGraph.js')).composeWorkflowPreview,
+      createToolSearch: require('@librechat/agents').createToolSearch,
+      interpretDiscoveryTurn: interpretTurnFor,
+      runAgreedTool: runNativeAgent,
+
+    });
+    const { createNativeR2TurnRuntime } = require(path.join(objectiveRuntime, 'native-r2-turn-runtime.cjs'));
+    const { createNativeR2Presentation, executeNativeR2Objective } =
+      require(path.join(objectiveRuntime, 'src/librechat/nativeGovernedExecution.js'));
+    const r2TurnRuntime = createNativeR2TurnRuntime({
+      publishReceiptDiagnostic: receiptDiagnosticRuntime?.publish,
+      serviceFor: objectiveServiceFor, collectionFor: () => mongoose.connection.db?.collection('conversations'),
+      messagesFor: () => mongoose.connection.db?.collection('messages'),
+      readOwnedUserMessage: createOwnedUserMessageReader(() => mongoose.connection.db?.collection('messages') ?? null),
+      createPresentation: createNativeR2Presentation, executeObjective: executeNativeR2Objective, argumentCommitment, validateToolArguments,
+      services: mcpServices, managerFor: getMCPManager, registryFor: getMCPServersRegistry,
+      flowManagerFor: () => getFlowStateManager(getLogStores(CacheKeys.FLOWS)),
+      hostConfigFor: async () => {
+        if (process.env.NOSTROMO_R2_DIRECTORY_ENABLED !== '1') return null;
+        const base = path.resolve(objectiveRuntime, '../..');
+        const { pathToFileURL } = require('node:url');
+        const { ownerEnvironment } = await import(pathToFileURL(path.join(base, 'mcp/owner-launcher.mjs')).href);
+        const { readExactApproval } = await import(pathToFileURL(path.join(base, 'mcp/policy.mjs')).href);
+        const config = ownerEnvironment(require('node:os').homedir(), {NOSTROMO_TASK_OWNER: ''});
+        if (config.NOSTROMO_MCP_ENABLED !== '1') return null;
+        const effectRoot = path.join(base, 'effects');
+        const { lstat, realpath } = require('node:fs/promises');
+        const st = await lstat(effectRoot);
+        if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid() ||
+            (st.mode & 0o077) !== 0 || await realpath(effectRoot) !== effectRoot) return null;
+        return { expectedCommand: path.join(base, 'bin/nostromo-mcp-wrapper.sh'), effectRoot,
+          approvalDir: config.NOSTROMO_APPROVAL_DIR, readExactApproval };
+      },
+    });
+    const { createNativeVerifiedResultReader, createNativeVerifiedResultAdmission } = require(path.join(objectiveRuntime, 'native-verified-result.cjs'));
+    const {
+      createObjectiveConfirmationGate,
+      createProposalOnlyReadTurnRuntime,
+    } = require('./nostromo-objective-proposal-gate.cjs');
+    const resultConversationsFor = () => mongoose.connection.db?.collection('conversations') ?? null;
+    const resultMessagesFor = () => mongoose.connection.db?.collection('messages') ?? null;
+    const resultReader = createNativeVerifiedResultReader({
+      serviceFor: objectiveServiceFor,
+      receiptStoreFor: (service) => new NativeObjectiveReceiptStore(resultConversationsFor(), service),
+      ledgerFor: (service, store, scope, plan) => new NativeObjectiveDispatchLedger(resultConversationsFor(), service, store, scope, plan),
+      conversationsFor: resultConversationsFor, messagesFor: resultMessagesFor,
+      readOwnedUserMessage: createOwnedUserMessageReader(resultMessagesFor),
+      interpretTurnFor: createOwnedTurnInterpreter({ messagesFor: resultMessagesFor, interpretSavedLocalRead: require('@librechat/vx/dist/src/intent/intentInterpreter.js').interpretSavedLocalRead }),
+    });
+    app.locals.nostromoVerifiedResultAdmission = createNativeVerifiedResultAdmission({
+      serviceFor: objectiveServiceFor, readResult: resultReader,
+      conversationsFor: resultConversationsFor, messagesFor: resultMessagesFor,
+    });
+    const { createNativeManojosReadbackRouter } = require(path.join(objectiveRuntime, 'native-manojos-readback-router.cjs'));
+    app.use('/api/nostromo/targets/manojos/readback', createNativeManojosReadbackRouter({
+      express, requireJwtAuth, services: mcpServices, managerFor: getMCPManager,
+      registryFor: getMCPServersRegistry,
+      flowManagerFor: () => getFlowStateManager(getLogStores(CacheKeys.FLOWS)),
+      expectedUrl: 'http://127.0.0.1:8891/mcp',
+    }));
+    const { createNativeC39TurnRuntime } = require(path.join(objectiveRuntime, 'native-c39-turn-runtime.cjs'));
+    const c39TurnRuntime = createNativeC39TurnRuntime({
+      serviceFor: objectiveServiceFor, collectionFor: () => mongoose.connection.db?.collection('conversations'),
+      messagesFor: () => mongoose.connection.db?.collection('messages'),
+      readOwnedUserMessage: createOwnedUserMessageReader(() => mongoose.connection.db?.collection('messages') ?? null),
+      services: mcpServices, managerFor: getMCPManager, registryFor: getMCPServersRegistry,
+      flowManagerFor: () => getFlowStateManager(getLogStores(CacheKeys.FLOWS)), validateToolArguments,
+      modulesFor: () => ({
+        ...require(path.join(objectiveRuntime, 'src/librechat/nativeGovernedExecution.js')),
+        ...require(path.join(objectiveRuntime, 'src/librechat/nativeObjectiveReceipts.js')),
+        ...require(path.join(objectiveRuntime, 'src/librechat/nativeObjectiveDispatchLedger.js')),
+        ...require(path.join(objectiveRuntime, 'src/librechat/nativeC39Control.js')),
+        ...require(path.join(objectiveRuntime, 'src/librechat/nativeC39Acceptance.js')),
+        ...require('@librechat/vx/dist/src/cockpit/governedMcpDispatch.js'),
+      }),
+      hostConfigFor: async () => {
+        const { pathToFileURL } = require('node:url');
+        const base = path.resolve(objectiveRuntime, '../..');
+        const { ownerEnvironment } = await import(pathToFileURL(path.join(base, 'mcp/owner-launcher.mjs')).href);
+        const config = ownerEnvironment(require('node:os').homedir(), {NOSTROMO_TASK_OWNER: ''});
+        if(config.NOSTROMO_MCP_ENABLED !== '1')return null;
+        return {expectedCommand:path.join(base,'bin/nostromo-mcp-wrapper.sh'),approvalDir:config.NOSTROMO_APPROVAL_DIR};
+      },
+    });
+    app.use('/api/nostromo/objectives', createObjectiveAgreementRouter({
+      express, requireJwtAuth: createObjectiveConfirmationGate(requireJwtAuth), serviceFor: objectiveServiceFor, interpretTurnFor: createOwnedTurnInterpreter({messagesFor: () => mongoose.connection.db?.collection('messages') ?? null, interpretSavedLocalRead: require('@librechat/vx/dist/src/intent/intentInterpreter.js').interpretSavedLocalRead}), readOwnedUserMessage: createOwnedUserMessageReader(() => mongoose.connection.db?.collection('messages') ?? null), executeStatusFor: async (req,...args) => {
+        const result=await executeStatusFor(req,...args);
+        if(typeof req.path==='string'&&req.path.endsWith('/execute-turn')&&
+           result.status==='VERIFIED'&&result.observation?.mcpLive===true&&result.recovered!==true&&
+           /^nostromo-receipt:[a-f0-9]{64}$/.test(result.receiptRef??'')&&req.res&&!req.res.headersSent){
+          try{req.res.setHeader('X-Nostromo-Dispatch-Fresh','1');}catch{}
+        }
+        return result;
+      }, readStatusFor: executeStatusFor.readLatest, readHistoryFor: async (_req, scope) => {
+        const collection = mongoose.connection.db?.collection('conversations');
+        const service = objectiveServiceFor();
+        if (!collection || !service) throw Error('HISTORY_UNAVAILABLE');
+        return new NativeObjectiveReceiptStore(collection, service).history(scope);
+      }, executeMetricsFor, readTurnRuntime: {...createProposalOnlyReadTurnRuntime(readTurnRuntime),
+        async execute(req,scope,body){
+          const result=await readTurnRuntime.execute(req,scope,body);
+          if(result?.status==='VERIFIED'&&result.authority===false&&result.recovered!==true&&
+             (result.observation?.mcpRead===true||result.observation?.gitRead===true||result.observation?.directoryRead===true||result.observation?.taskRead===true||result.observation?.inventoryRead===true||result.observation?.cliRead===true)&&
+             /^nostromo-receipt:[a-f0-9]{64}$/.test(result.receiptRef??'')&&
+             typeof req.path==='string'&&req.path.endsWith('/execute-turn')&&req.res&&!req.res.headersSent){
+            try{
+              const service=objectiveServiceFor(req),collection=resultConversationsFor();
+              const plan=await service.resolveConfirmed(scope,body.plan_version,body.plan_hash);
+              if(plan&&collection&&(readTurnRuntime.supportsRead(plan.capability_refs[0])||readTurnRuntime.supportsAgentRead?.(plan.capability_refs[0])===true)){
+                const {readBoundProjection}=require(path.join(objectiveRuntime,'native-read-turn-runtime.cjs'));
+                const projection=await readBoundProjection({collection,agreements:service,
+                  receipts:new NativeObjectiveReceiptStore(collection,service),Ledger:NativeObjectiveDispatchLedger,
+                  scope,plan,receiptRef:result.receiptRef});
+                if(projection)req.res.setHeader('X-Nostromo-Dispatch-Fresh','1');
+              }
+            }catch{/* Verified receipt remains available even when projection return is unavailable. */}
+          }
+          return result;
+        },
+      }, r2TurnRuntime, c39TurnRuntime,
+    }));
+  }
   app.use('/api/traces', routes.traces);
   app.use('/api/presets', routes.presets);
   app.use('/api/projects', routes.projects);
@@ -451,6 +715,8 @@ const startServer = async () => {
 
   app.use('/api/tags', routes.tags);
   app.use('/api/mcp', routes.mcp);
+  // NOSTROMO_SIWC_ROUTE_MOUNT_V1
+  app.use('/api/nostromo/siwc', routes.siwc);
   app.use('/api/rum', routes.rum);
 
   app.use('/metrics', metricsRouter);

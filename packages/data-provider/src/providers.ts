@@ -84,6 +84,7 @@ const providerAliases: Record<string, ProviderId> = {
 
 const modelCatalogAliases: Partial<Record<string, string>> = {
   [Providers.VERTEXAI]: EModelEndpoint.google,
+  Ollama: 'ollama',
 };
 
 const normalize = (input: string): string => input.toLowerCase().replace(/[\s._-]/g, '');

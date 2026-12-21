@@ -235,6 +235,51 @@ describe('initializeClient — processAgent ACL gate', () => {
     });
   });
 
+  it('keeps normal NOSTROMO agent chat blocked', async () => {
+    const hostInitializeClient = createInitializeClient({});
+    const endpointOption = makeEndpointOption();
+    endpointOption.agent = Promise.resolve({
+      id: 'agent_9ex2a9buul2cwzyo',
+      name: 'NOSTROMO',
+      provider: 'ollama',
+      model: 'qwen3:4b-instruct-2507-q4_K_M',
+      tools: [],
+    });
+    mockInitializeAgent.mockResolvedValue(makePrimaryConfig([]));
+
+    await expect(hostInitializeClient({
+      req: makeReq(),
+      res: {},
+      signal: new AbortController().signal,
+      endpointOption,
+    })).rejects.toThrow('NOSTROMO_EXECUTION_ONLY_USE_CONVERSATION_PROFILE');
+  });
+
+  it('allows only the admitted verified-result return for NOSTROMO', async () => {
+    const hostInitializeClient = createInitializeClient({});
+    const req = makeReq();
+    Object.defineProperty(req, '_nostromoVerifiedResultContext', {
+      value: Object.freeze({ testAdmission: true }),
+      enumerable: false,
+    });
+    const endpointOption = makeEndpointOption();
+    endpointOption.agent = Promise.resolve({
+      id: 'agent_9ex2a9buul2cwzyo',
+      name: 'NOSTROMO',
+      provider: 'ollama',
+      model: 'qwen3:4b-instruct-2507-q4_K_M',
+      tools: [],
+    });
+    mockInitializeAgent.mockResolvedValue(makePrimaryConfig([]));
+
+    await expect(hostInitializeClient({
+      req,
+      res: {},
+      signal: new AbortController().signal,
+      endpointOption,
+    })).resolves.toBeDefined();
+  });
+
   it('keeps interactive agent initialization independent of the host resolver', async () => {
     const resolveUpstreamTokenProvider = jest.fn();
     const hostInitializeClient = createInitializeClient({ resolveUpstreamTokenProvider });
@@ -248,6 +293,135 @@ describe('initializeClient — processAgent ACL gate', () => {
     });
 
     expect(resolveUpstreamTokenProvider).not.toHaveBeenCalled();
+  });
+
+  it('keeps the authenticated Luna proposal turn tool-free before and after initialization', async () => {
+    const hostInitializeClient = createInitializeClient({});
+    const req = makeReq();
+    const endpointOption = makeEndpointOption();
+    endpointOption.endpoint = 'ChatGPT';
+    endpointOption.spec = 'nostromo-luna';
+    endpointOption.model = 'gpt-6-luna';
+    endpointOption.model_parameters = { model: 'gpt-6-luna' };
+    endpointOption.agent = Promise.resolve({
+      id: 'agent_luna_profile',
+      name: 'NOSTROMO Luna',
+      provider: 'ChatGPT',
+      model: 'gpt-6-luna',
+      tools: ['run_query_mcp_warehouse', 'execute_code'],
+      tool_options: { run_query_mcp_warehouse: { run_in_background: true } },
+    });
+    let proposalToolLoad;
+    mockInitializeAgent.mockImplementationOnce(async ({ loadTools, agent }) => {
+      proposalToolLoad = await loadTools({
+        agentId: agent.id,
+        model: agent.model,
+        provider: agent.provider,
+        tools: ['run_query_mcp_warehouse', 'execute_code'],
+      });
+      return {
+        ...makePrimaryConfig([]),
+        tools: [{ name: 'provider_web_search' }],
+        toolDefinitions: [{ name: 'run_query_mcp_warehouse' }],
+        toolRegistry: new Map([['run_query_mcp_warehouse', {}]]),
+        model_parameters: {
+          model: 'gpt-6-luna',
+          tools: [{ type: 'web_search' }],
+          tool_choice: 'required',
+          modelKwargs: { plugins: [{ id: 'web' }] },
+        },
+      };
+    });
+
+    await hostInitializeClient({
+      req,
+      res: {},
+      signal: new AbortController().signal,
+      endpointOption,
+    });
+
+    expect(mockInitializeAgent).toHaveBeenCalledTimes(1);
+    const initializeParams = mockInitializeAgent.mock.calls[0][0];
+    expect(initializeParams.agent.tools).toEqual([]);
+    expect(initializeParams.agent.tool_options).toEqual({});
+    expect(initializeParams.codeEnvAvailable).toBe(false);
+    expect(initializeParams.accessibleSkillIds).toEqual([]);
+    expect(proposalToolLoad).toMatchObject({ tools: [], toolDefinitions: [], actionsEnabled: false });
+    expect(loadAgentTools).not.toHaveBeenCalled();
+    expect(agentClientArgs.agent.tools).toEqual([]);
+    expect(agentClientArgs.agent.toolDefinitions).toEqual([]);
+    expect(agentClientArgs.agent.toolRegistry).toEqual(new Map());
+    expect(agentClientArgs.agent.model_parameters).not.toHaveProperty('tools');
+    expect(agentClientArgs.agent.model_parameters).not.toHaveProperty('tool_choice');
+    expect(agentClientArgs.agent.model_parameters.modelKwargs).not.toHaveProperty('plugins');
+  });
+
+  it('keeps SIWC chat routing from replacing the local Ollama agent model', async () => {
+    const resolveAgentClientRunBinding = jest.fn();
+    const req = makeReq();
+    req.app = { locals: { nostromoSiwc: { resolveAgentClientRunBinding } } };
+    const endpointOption = makeEndpointOption();
+    endpointOption.agent = Promise.resolve({
+      id: PRIMARY_ID,
+      name: 'NOSTROMO',
+      provider: 'ollama',
+      model: 'qwen3:4b-instruct-2507-q4_K_M',
+      tools: [],
+    });
+    mockInitializeAgent.mockResolvedValue(makePrimaryConfig([]));
+
+    await initializeClient({
+      req,
+      res: {},
+      signal: new AbortController().signal,
+      endpointOption,
+    });
+
+    expect(resolveAgentClientRunBinding).not.toHaveBeenCalled();
+  });
+
+  it('retains the authenticated SIWC transport marker on the AgentClient request config', async () => {
+    const fetch = jest.fn();
+    const route = {
+      kind: 'INFERENCE_ROUTE',
+      lane: 'REMOTE_INFERENCE',
+      profile: 'NORMAL',
+      routeId: 'siwc:connected:gpt-6-luna:NORMAL',
+      provider: 'CHATGPT_OAUTH_PLAN',
+      endpoint: 'openAI',
+      nativeModel: 'gpt-6-luna',
+      authority: false,
+    };
+    const resolveAgentClientRunBinding = jest.fn().mockResolvedValue({ route, fetch });
+    const req = makeReq();
+    req.app = { locals: { nostromoSiwc: { resolveAgentClientRunBinding } } };
+    const endpointOption = makeEndpointOption();
+    endpointOption.agent = Promise.resolve({
+      id: PRIMARY_ID,
+      name: 'ChatGPT',
+      provider: 'openAI',
+      model: 'gpt-6-luna',
+      model_parameters: { model: 'gpt-6-luna' },
+      tools: [],
+    });
+    mockInitializeAgent.mockResolvedValue(makePrimaryConfig([]));
+
+    await initializeClient({
+      req,
+      res: {},
+      signal: new AbortController().signal,
+      endpointOption,
+    });
+
+    expect(resolveAgentClientRunBinding).toHaveBeenCalledWith(
+      expect.objectContaining({ authenticatedUserId: req.user.id }),
+    );
+    expect(agentClientArgs.agent.model_parameters).toMatchObject({
+      model: 'gpt-6-luna',
+      useResponsesApi: true,
+      siwcOAuthTransport: true,
+    });
+    expect(agentClientArgs.agent.model_parameters.configuration.fetch).toBe(fetch);
   });
 
   it('replaces untrusted artifact route metadata with the executing agent context', async () => {

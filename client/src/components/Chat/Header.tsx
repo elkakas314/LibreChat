@@ -1,5 +1,7 @@
 import { memo, useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
+import { useAtomValue, useSetAtom } from 'jotai';
+import { Button } from '@librechat/client';
 import { useParams } from 'react-router-dom';
 import {
   getConfigDefaults,
@@ -15,10 +17,12 @@ import { TraceButton, useTraceControl } from './Trace';
 import { useGetStartupConfig } from '~/data-provider';
 import ExportAndShareMenu from './ExportAndShareMenu';
 import SubagentThreadLink from './SubagentThreadLink';
+import { PanelsTopLeft } from 'lucide-react';
 import BookmarkMenu from './Menus/BookmarkMenu';
 import AddMultiConvo from './AddMultiConvo';
 import { useHasAccess } from '~/hooks';
 import { cn } from '~/utils';
+import { vxCockpitOpenAtom } from '~/components/VX/state';
 import store from '~/store';
 
 const defaultInterface = getConfigDefaults().interface;
@@ -39,6 +43,8 @@ function Header({
   const { data: startupConfig } = useGetStartupConfig();
   const navVisible = useRecoilValue(store.sidebarExpanded);
   const isSubmitting = useRecoilValue(store.isSubmittingFamily(0));
+  const vxCockpitOpen = useAtomValue(vxCockpitOpenAtom);
+  const setVxCockpitOpen = useSetAtom(vxCockpitOpenAtom);
 
   /** The mobile row only offers a new chat when there is one to leave. Read
    *  from the route rather than the context conversation, which still holds the
@@ -112,6 +118,17 @@ function Header({
       </div>
 
       <div className={cn('flex flex-shrink-0 items-center gap-2', hiddenBehindNav)}>
+        <Button
+          size="icon"
+          variant="outline"
+          aria-label={vxCockpitOpen ? 'Cerrar cabina NOSTROMO' : 'Abrir cabina NOSTROMO'}
+          aria-pressed={vxCockpitOpen}
+          data-testid="vx-cockpit-toggle"
+          onClick={() => setVxCockpitOpen((open) => !open)}
+          className="size-9 flex-shrink-0 rounded-xl bg-presentation hover:bg-surface-tertiary"
+        >
+          <PanelsTopLeft className="icon-md" aria-hidden="true" />
+        </Button>
         {hasAccessToTemporaryChat === true && <TemporaryChatIndicator />}
         {!isNewChat && <NewChat className="md:hidden" />}
         {!isNewChat && parentConversationId == null && (

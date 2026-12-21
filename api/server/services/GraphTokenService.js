@@ -9,11 +9,13 @@ const { exchangeOboToken } = require('./OboTokenService');
  * @param {string} accessToken - Federated access token used as OBO assertion
  * @param {string} scopes - Graph API scopes for the token
  * @param {boolean} [fromCache=true] - Whether to try getting token from cache first
+ * @param {import('@librechat/api').AuthIdentityContext} [identityContext] - Authenticated identity
+ *   context used to scope the shared OBO cache by user, tenant, and issuer.
  * @returns {Promise<Object>} Graph API token response with access_token and expires_in
  */
-async function getGraphApiToken(user, accessToken, scopes, fromCache = true) {
+async function getGraphApiToken(user, accessToken, scopes, fromCache = true, identityContext) {
   try {
-    return await exchangeOboToken(user, accessToken, scopes, fromCache);
+    return await exchangeOboToken(user, accessToken, scopes, fromCache, identityContext);
   } catch (error) {
     logger.error(
       `[GraphTokenService] Failed to acquire Graph API token for user ${user.openidId}:`,

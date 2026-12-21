@@ -1,6 +1,7 @@
 import { memo, useRef, useMemo, useEffect, useState, useCallback } from 'react';
 import { useWatch } from 'react-hook-form';
 import { useRecoilState, useRecoilValue, useRecoilCallback } from 'recoil';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { Constants, isAssistantsEndpoint, isAgentsEndpoint } from 'librechat-data-provider';
 import { composerSurfaceClasses, composerSurfaceShadow, TextareaAutosize } from '@librechat/client';
 import type { TChatProject, TMessage, TConversation } from 'librechat-data-provider';
@@ -72,6 +73,7 @@ import EditBadges from './EditBadges';
 import BadgeRow from './BadgeRow';
 import Mention from './Mention';
 import store from '~/store';
+import { vxCabinFocusAtom } from '~/components/VX/state';
 
 export function toRestoredComposerFile(
   file: NonNullable<TMessage['files']>[number],
@@ -204,6 +206,19 @@ const ChatForm = memo(function ChatForm({
     [conversation?.conversationId],
   );
   const isNewConversation = conversationId === '' || conversationId === Constants.NEW_CONVO;
+  const cabinFocus = useAtomValue(vxCabinFocusAtom);
+  const setCabinFocus = useSetAtom(vxCabinFocusAtom);
+  const cabinFocusMatches = Boolean(
+    index === 0 &&
+    cabinFocus &&
+    (cabinFocus.conversationId ? cabinFocus.conversationId === conversationId : isNewConversation),
+  );
+  useEffect(() => {
+    if (index !== 0 || !cabinFocus) return;
+    if (cabinFocus.conversationId ? cabinFocus.conversationId !== conversationId : !isNewConversation) {
+      setCabinFocus(null);
+    }
+  }, [index, cabinFocus, conversationId, isNewConversation, setCabinFocus]);
   /**
    * The quote feature merges excerpts server-side in `BaseClient.sendMessage`,
    * which the Assistants endpoints bypass — so hide the UI there rather than
@@ -282,6 +297,19 @@ const ChatForm = memo(function ChatForm({
    *  answer box, or is locked behind the batch card that owns the answer. A
    *  collapsed batch is neither — it hands the composer back to the thread. */
   const composerReserved = answerMode.composerAnswers || answerMode.composerLocked;
+  const useCabinFocusInDraft = useCallback(() => {
+    if (!cabinFocus || !cabinFocusMatches || composerReserved) return;
+    const contextLine = `Contexto de cabina: ${cabinFocus.label}`;
+    const currentText = methods.getValues('text') ?? '';
+    if (!currentText.includes(contextLine)) {
+      methods.setValue('text', currentText.trim() ? `${contextLine}\n${currentText}` : `${contextLine} `, {
+        shouldDirty: true,
+        shouldTouch: true,
+      });
+    }
+    setCabinFocus(null);
+    focusTextArea();
+  }, [cabinFocus, cabinFocusMatches, composerReserved, methods, setCabinFocus, focusTextArea]);
 
   const consumeDraft = useAutoSave({
     index,
@@ -676,7 +704,7 @@ const ChatForm = memo(function ChatForm({
               onRestoreToComposer={restoreReclaimedSteer}
             />
           )}
-          {(project || codeWorkspace.visible) && (
+          {(project || codeWorkspace.visible || cabinFocusMatches) && (
             <div
               data-testid="composer-context-rail"
               className={cn(
@@ -685,6 +713,34 @@ const ChatForm = memo(function ChatForm({
                 isRTL && 'flex-row-reverse',
               )}
             >
+              {cabinFocusMatches && cabinFocus ? (
+                <div
+                  data-testid="vx-cabin-focus-rail"
+                  aria-live="polite"
+                  className="flex min-w-0 flex-1 items-center gap-2 px-1 pt-1 text-xs"
+                >
+                  <span className="shrink-0 text-text-secondary">Foco de cabina:</span>
+                  <strong className="min-w-0 flex-1 truncate text-text-primary">{cabinFocus.label}</strong>
+                  <button
+                    type="button"
+                    className="rounded-md border border-border-light px-2 py-1 text-text-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    data-testid="vx-cabin-focus-use"
+                    disabled={composerReserved}
+                    title="Inserta el foco como texto visible en el borrador; no envía el mensaje."
+                    onClick={useCabinFocusInDraft}
+                  >
+                    Usar en mensaje
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-hover"
+                    aria-label="Quitar foco de cabina"
+                    onClick={() => setCabinFocus(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : null}
               {project ? <ProjectLandingChip project={project} /> : null}
               {codeWorkspace.visible ? (
                 <div className="min-w-0 px-1 pt-1">

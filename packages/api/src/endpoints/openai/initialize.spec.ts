@@ -217,6 +217,66 @@ describe('initializeOpenAI – user-provided credentials', () => {
   });
 });
 
+describe('initializeOpenAI – SIWC AgentClient transport', () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('uses the authenticated Responses fetch and excludes API-key-only request fields', async () => {
+    const params = createParams({ OPENAI_API_KEY: '', OPENAI_REVERSE_PROXY: '' });
+    const fetch = jest.fn() as unknown as typeof globalThis.fetch;
+    const createConversationFetch = jest.fn().mockReturnValue(fetch);
+    params.model_parameters = {
+      model: 'gpt-6-luna',
+      apiKey: 'siwc-managed-no-secret',
+      siwcOAuthTransport: true,
+      useResponsesApi: true,
+      reasoning_effort: 'low',
+      zdrEnabled: true,
+      temperature: 0.7,
+      topP: 0.2,
+      maxTokens: 512,
+    };
+    params.req.config = {
+      endpoints: { all: { headers: { 'X-Global-Header': 'must-not-forward' } } },
+    } as unknown as BaseInitializeParams['req']['config'];
+    (params.req as unknown as { app: { locals: Record<string, unknown> } }).app = {
+      locals: { nostromoSiwcConnectionService: { createConversationFetch } },
+    };
+
+    try {
+      const result = await initializeOpenAI(params);
+      const options = mockGetOpenAIConfig.mock.calls[0][1];
+      const modelOptions = options.modelOptions;
+
+      expect(createConversationFetch).toHaveBeenCalledWith('user-1', 'gpt-6-luna');
+      expect(mockGetOpenAIConfig).toHaveBeenCalledWith(
+        'siwc-managed-no-secret',
+        expect.objectContaining({
+          reverseProxyUrl: undefined,
+          headers: undefined,
+          modelOptions: expect.objectContaining({
+            model: 'gpt-6-luna',
+            useResponsesApi: true,
+            reasoning_effort: 'high',
+            zdrEnabled: true,
+            user: undefined,
+          }),
+        }),
+        EModelEndpoint.openAI,
+      );
+      expect(modelOptions).not.toHaveProperty('temperature');
+      expect(modelOptions).not.toHaveProperty('topP');
+      expect(modelOptions).not.toHaveProperty('maxTokens');
+      expect(modelOptions).not.toHaveProperty('apiKey');
+      expect(modelOptions).not.toHaveProperty('siwcOAuthTransport');
+      expect(result.configOptions?.fetch).toBe(fetch);
+    } finally {
+      (params as unknown as { _restore: () => void })._restore();
+    }
+  });
+});
+
 describe('initializeOpenAI – custom headers', () => {
   afterEach(() => {
     jest.clearAllMocks();

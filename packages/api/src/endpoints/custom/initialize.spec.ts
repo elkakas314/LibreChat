@@ -176,6 +176,78 @@ describe('initializeCustom – Agents API user key resolution', () => {
   });
 });
 
+describe('initializeCustom – SIWC ChatGPT conversation route', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('binds Luna high reasoning to the authenticated SIWC Responses transport', async () => {
+    const fetch = jest.fn() as unknown as typeof globalThis.fetch;
+    const createConversationFetch = jest.fn().mockReturnValue(fetch);
+    const params = createParams({
+      apiKey: 'siwc-managed-no-secret',
+      baseURL: 'https://api.openai.com/v1',
+    });
+    params.endpoint = 'ChatGPT';
+    params.model_parameters = {
+      model: 'gpt-6-luna',
+      reasoning_effort: 'low',
+      temperature: 0.7,
+      topP: 0.2,
+      maxTokens: 512,
+    };
+    (params.req as unknown as { app: { locals: Record<string, unknown> } }).app = {
+      locals: { nostromoSiwcConnectionService: { createConversationFetch } },
+    };
+    mockGetCustomEndpointConfig.mockReturnValue({
+      apiKey: 'siwc-managed-no-secret',
+      baseURL: 'https://api.openai.com/v1',
+      siwcOAuthTransport: true,
+      models: { default: ['gpt-6-luna'], fetch: false },
+    });
+
+    const result = await initializeCustom(params);
+
+    expect(createConversationFetch).toHaveBeenCalledWith('user-1', 'gpt-6-luna');
+    expect(mockGetOpenAIConfig).toHaveBeenCalledWith(
+      'siwc-managed-no-secret',
+      expect.objectContaining({
+        modelOptions: expect.objectContaining({
+          model: 'gpt-6-luna',
+          useResponsesApi: true,
+          reasoning_effort: 'high',
+          zdrEnabled: true,
+          user: undefined,
+        }),
+      }),
+      'ChatGPT',
+    );
+    const modelOptions = mockGetOpenAIConfig.mock.calls[0][1].modelOptions;
+    expect(modelOptions).not.toHaveProperty('temperature');
+    expect(modelOptions).not.toHaveProperty('topP');
+    expect(modelOptions).not.toHaveProperty('maxTokens');
+    expect(result.configOptions?.fetch).toBe(fetch);
+  });
+
+  it('fails closed if the configured SIWC endpoint has no authenticated host binding', async () => {
+    const params = createParams({
+      apiKey: 'siwc-managed-no-secret',
+      baseURL: 'https://api.openai.com/v1',
+    });
+    params.endpoint = 'ChatGPT';
+    params.model_parameters = { model: 'gpt-6-luna' };
+    mockGetCustomEndpointConfig.mockReturnValue({
+      apiKey: 'siwc-managed-no-secret',
+      baseURL: 'https://api.openai.com/v1',
+      siwcOAuthTransport: true,
+      models: { default: ['gpt-6-luna'], fetch: false },
+    });
+
+    await expect(initializeCustom(params)).rejects.toThrow('SIWC_CONVERSATION_ROUTE_UNAVAILABLE');
+    expect(mockGetOpenAIConfig).not.toHaveBeenCalled();
+  });
+});
+
 describe('initializeCustom – OpenAI-compatible header forwarding', () => {
   const userControlledHeaderCases: Array<{
     headerType: string;

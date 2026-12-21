@@ -4,6 +4,7 @@ import {
   envVarRegex,
   EModelEndpoint,
   FetchTokenConfig,
+  ReasoningEffort,
   extractEnvVariable,
 } from 'librechat-data-provider';
 import type { TEndpoint } from 'librechat-data-provider';
@@ -191,6 +192,36 @@ export async function initializeCustom(
     throw new Error(`Config not found for the ${endpoint} custom endpoint.`);
   }
 
+  const openRouterFree = endpointConfig.name === 'OpenRouter Gratis';
+  if (openRouterFree && (endpointConfig.apiKey !== 'user_provided' ||
+    endpointConfig.baseURL !== 'https://openrouter.ai/api/v1' ||
+    endpointConfig.siwcOAuthTransport === true || endpointConfig.provider === EModelEndpoint.anthropic ||
+    model_parameters?.model !== 'openrouter/free' || !user?.id)) {
+    throw new Error('OPENROUTER_FREE_ROUTE_UNAVAILABLE');
+  }
+  const siwcOAuthTransport = endpointConfig.siwcOAuthTransport === true;
+  let siwcConversationFetch: typeof fetch | undefined;
+  if (siwcOAuthTransport) {
+    const isRequestBacked = 'req' in params && params.req != null;
+    const siwcService = isRequestBacked
+      ? (params.req.app?.locals?.nostromoSiwcConnectionService as
+          | { createConversationFetch?: (userId: string, model: string) => typeof fetch }
+          | undefined)
+      : undefined;
+    const siwcModel = model_parameters?.model;
+    if (
+      endpoint !== 'ChatGPT' ||
+      endpointConfig.apiKey !== 'siwc-managed-no-secret' ||
+      endpointConfig.baseURL !== 'https://api.openai.com/v1' ||
+      typeof user?.id !== 'string' ||
+      siwcModel !== 'gpt-6-luna' ||
+      typeof siwcService?.createConversationFetch !== 'function'
+    ) {
+      throw new Error('SIWC_CONVERSATION_ROUTE_UNAVAILABLE');
+    }
+    siwcConversationFetch = siwcService.createConversationFetch(user.id, siwcModel);
+  }
+
   const CUSTOM_API_KEY = extractEnvVariable(endpointConfig.apiKey ?? '');
   const CUSTOM_BASE_URL = extractEnvVariable(endpointConfig.baseURL ?? '');
 
@@ -317,7 +348,19 @@ export async function initializeCustom(
     ...customOptions,
   };
 
-  const modelOptions = { ...(model_parameters ?? {}), user: userId };
+  const modelOptions = {
+    ...(siwcOAuthTransport ? {} : (model_parameters ?? {})),
+    ...(siwcOAuthTransport
+      ? {
+          model: 'gpt-6-luna',
+          useResponsesApi: true,
+          reasoning_effort: ReasoningEffort.high,
+          // SIWC requires non-stored Responses requests and does not accept user metadata.
+          zdrEnabled: true,
+        }
+      : {}),
+    user: siwcOAuthTransport ? undefined : userId,
+  };
 
   let options: InitializeResultBase;
   if (endpointConfig.provider === EModelEndpoint.anthropic) {
@@ -338,10 +381,17 @@ export async function initializeCustom(
       modelOptions,
       ...clientOptions,
     };
-    options = getOpenAIConfig(apiKey, finalClientOptions, endpoint);
+    options = getOpenAIConfig(openRouterFree ? 'nostromo-free-managed-no-secret' : apiKey, finalClientOptions, endpoint);
     if (options != null) {
       options.useLegacyContent = true;
       options.endpointTokenConfig = endpointTokenConfig;
+      if (openRouterFree) {
+        const { createOpenRouterFreeFetch } = require('@librechat/vx/dist/src/llm/openrouterFreeFetch.js');
+        options.configOptions = { ...options.configOptions, fetch: createOpenRouterFreeFetch(apiKey) };
+      }
+      if (siwcConversationFetch) {
+        options.configOptions = { ...options.configOptions, fetch: siwcConversationFetch };
+      }
     }
   }
 

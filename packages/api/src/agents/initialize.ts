@@ -100,6 +100,7 @@ import {
   requiresEphemeralUserConnection,
   splitMCPToolKey,
   normalizeAgentToolKeys,
+  isAgentMCPToolKeyCandidate,
 } from '~/mcp/utils';
 import {
   createStatefulCodeEnvironmentPolicyError,
@@ -1064,6 +1065,23 @@ export async function initializeAgent(
     allowedProviders,
     isInitialAgent = false,
   } = params;
+  /** The conversational NOSTROMO profile is proposal-only. It must not reach
+   *  MCP loading or any provider-native tool path; execution is admitted by the
+   *  separate objective confirmation runtime. Bind this to the authenticated
+   *  request and exact server-resolved endpoint/spec/model tuple. */
+  const nostromoProposalOnly =
+    params.req?.user?.id != null &&
+    String(endpointOption?.endpoint) === 'ChatGPT' &&
+    endpointOption?.spec === 'nostromo-luna' &&
+    endpointOption?.model === 'gpt-6-luna' &&
+    agent.provider === 'ChatGPT';
+  if (nostromoProposalOnly) {
+    agent.tools = [];
+    agent.tool_options = {};
+    agent.tool_resources = undefined;
+    agent.skills = [];
+    agent.skills_enabled = false;
+  }
   const runtime =
     params.runtime ?? (params.req ? createRequestAgentExecutionContext(params.req) : null);
   if (runtime == null) {
@@ -1127,6 +1145,11 @@ export async function initializeAgent(
   const configNeedsNormalization = configRawServerNames.some(
     (name) => normalizeServerName(name) !== name,
   );
+  const hasLegacyColonMCPKeyCandidates =
+    (agent.tools ?? []).some((tool) => typeof tool === 'string' && tool.startsWith('mcp:')) ||
+    Object.keys(agent.tool_options ?? {}).some((key) => key.startsWith('mcp:'));
+  const requiresAccessibleMcpServerNames =
+    configNeedsNormalization || hasLegacyColonMCPKeyCandidates;
   /**
    * Rewriting legacy keys requires a COMPLETE collision audit: the normalized
    * form of an operator name may belong to a user-DB server, and healing into
@@ -1140,7 +1163,7 @@ export async function initializeAgent(
    */
   let healNamesPromise: Promise<readonly string[] | null> | undefined;
   const resolveHealNames = (): Promise<readonly string[] | null> => {
-    if (!configNeedsNormalization) {
+    if (!requiresAccessibleMcpServerNames) {
       return Promise.resolve(configRawServerNames);
     }
     if (db.getAccessibleMcpServerNames == null) {
@@ -1163,8 +1186,8 @@ export async function initializeAgent(
   };
   const hasMCPKeyCandidates =
     (agent.tools ?? []).some(
-      (tool) => typeof tool === 'string' && tool.includes(Constants.mcp_delimiter),
-    ) || Object.keys(agent.tool_options ?? {}).some((key) => key.includes(Constants.mcp_delimiter));
+      (tool) => typeof tool === 'string' && isAgentMCPToolKeyCandidate(tool),
+    ) || Object.keys(agent.tool_options ?? {}).some((key) => isAgentMCPToolKeyCandidate(key));
   /**
    * The COMPLETE audit set actually resolved this initialization — from the
    * agent-key heal or the skill-prime heal — threaded to the tool loader so
@@ -1202,7 +1225,8 @@ export async function initializeAgent(
    * tool loading, then reuse the results below when expanding allowed tools.
    */
   const hasSkillAccess = (params.accessibleSkillIds?.length ?? 0) > 0;
-  const skillAuthoringAvailable = params.skillAuthoringAvailable === true;
+  const skillAuthoringAvailable =
+    !nostromoProposalOnly && params.skillAuthoringAvailable === true;
   let manualSkillPrimes: ResolvedManualSkill[] | undefined;
   let alwaysApplySkillPrimes: ResolvedAlwaysApplySkill[] | undefined;
   let extraAllowedToolNames: string[] = [];
@@ -1309,18 +1333,38 @@ export async function initializeAgent(
     model: agent.model,
   };
 
+  // NOSTROMO_SIWC_REQUEST_BINDING_BEGIN
+  // OAuth is request-owned. Only the configured ChatGPT endpoint may retain
+  // the authenticated request; transport-free execution remains transport-free.
+  const siwcConversation =
+    (provider === 'ChatGPT' && customEndpointConfig?.siwcOAuthTransport === true) ||
+    (provider === EModelEndpoint.openAI &&
+      Reflect.get(finalModelOptions, 'siwcOAuthTransport') === true);
+  if (siwcConversation && (!params.req || typeof user?.id !== 'string' ||
+      params.req.user?.id !== user.id || params.req.config !== appConfig)) {
+    throw new Error('SIWC_CONVERSATION_AUTHENTICATED_REQUEST_REQUIRED');
+  }
   const options: InitializeResultBase = await getOptions({
-    runtime: {
-      appConfig,
-      user,
-      requestBody: runtime.requestBody,
-    },
+    ...(siwcConversation && params.req ? { req: params.req } : {
+      runtime: { appConfig, user, requestBody: runtime.requestBody },
+    }),
     endpoint: provider,
     model_parameters: finalModelOptions,
     db,
   });
+  // NOSTROMO_SIWC_REQUEST_BINDING_END
 
   const llmConfig = options.llmConfig as Record<string, unknown>;
+  if (nostromoProposalOnly) {
+    options.tools = [] as NonNullable<InitializeResultBase['tools']>;
+    delete llmConfig.tools;
+    delete llmConfig.tool_choice;
+    delete llmConfig.toolChoice;
+    const modelKwargs = llmConfig.modelKwargs;
+    if (modelKwargs != null && typeof modelKwargs === 'object' && !Array.isArray(modelKwargs)) {
+      delete (modelKwargs as Record<string, unknown>).plugins;
+    }
+  }
   const webSearchDenied =
     hasProviderWebSearch(options.tools, llmConfig) &&
     !(await resolveWebSearchGrant({
@@ -1910,8 +1954,33 @@ export async function initializeAgent(
    * the retry-without-extras also fails, propagate / fall through with
    * the empty fallback — the agent's own tools are the problem.
    */
-  const callLoadTools = async (tools: string[]) =>
-    loadTools?.({
+  type LoadToolsResult = Awaited<
+    ReturnType<NonNullable<InitializeAgentParams['loadTools']>>
+  >;
+  const callLoadTools = async (tools: string[]): Promise<LoadToolsResult> => {
+    if (nostromoProposalOnly) {
+      return {
+        tools: [],
+        toolDefinitions: [],
+        toolContextMap: {},
+        dynamicToolContextMap: {},
+        userMCPAuthMap: undefined,
+        toolRegistry: new Map(),
+        mcpAvailableTools: undefined,
+        requestScopedConnections: undefined,
+        hasDeferredTools: false,
+        mcpToolAliases: [],
+        actionsEnabled: undefined,
+        oauthActionToolNames: undefined,
+        primedCodeFiles: undefined,
+        codeExecutionContext: undefined,
+        repositoryInstructionSource: undefined,
+      };
+    }
+    if (loadTools == null) {
+      return null;
+    }
+    return loadTools({
       provider,
       agentId: agent.id,
       tools,
@@ -1922,8 +1991,9 @@ export async function initializeAgent(
       codeExecutionContext,
       accessibleMcpServerNames: resolvedAuditNames,
     });
+  };
 
-  let loadToolsResult;
+  let loadToolsResult: LoadToolsResult;
   const initialFailedSilently = (result: unknown) =>
     result == null && extraAllowedToolNames.length > 0;
   try {
@@ -2382,6 +2452,27 @@ export async function initializeAgent(
   }
   if (intentSanitized.semanticIntentBlockedToolNames.length > 0) {
     semanticIntentBlockedToolNames = intentSanitized.semanticIntentBlockedToolNames;
+  }
+
+  // NOSTROMO_NATIVE_FILE_DEFERRAL_V1
+  if (
+    agent.id === 'agent_9ex2a9buul2cwzyo' &&
+    hasDeferredTools &&
+    toolRegistry?.has('tool_search') &&
+    toolDefinitions?.some((def) => def.name === 'tool_search')
+  ) {
+    const names = ['read_file', 'create_file', 'edit_file'];
+    if (names.every((name) => toolRegistry.has(name) && toolDefinitions?.some((def) => def.name === name))) {
+      for (const name of names) {
+        const definition = toolRegistry.get(name);
+        if (definition) toolRegistry.set(name, { ...definition, defer_loading: true });
+      }
+      toolDefinitions = toolDefinitions.map((def) =>
+        def.name === 'tool_search'
+          ? { ...def, description: (def.description ?? '') + ' Search for read_file, create_file, or edit_file when needed.' }
+          : def,
+      );
+    }
   }
 
   const hasFinalAgentTools =

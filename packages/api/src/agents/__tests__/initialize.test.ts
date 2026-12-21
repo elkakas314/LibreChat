@@ -461,6 +461,70 @@ describe('initializeAgent — execution context', () => {
   });
 });
 
+describe('initializeAgent — NOSTROMO conversational proposal-only profile', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('does not load MCP or expose provider tools on the authenticated Luna profile', async () => {
+    const { agent, req, res, loadTools, db } = createMocks({
+      provider: 'ChatGPT',
+      model: 'gpt-6-luna',
+      providerTools: [{ type: 'web_search' }],
+    });
+    agent.tools = ['run_query_mcp_warehouse', Tools.execute_code, Tools.memory];
+    agent.tool_options = { run_query_mcp_warehouse: { run_in_background: true } };
+    agent.skills = ['skill-id'];
+    agent.skills_enabled = true;
+    agent.tool_resources = {
+      file_search: { vector_store_ids: ['store-id'] },
+    } as Agent['tool_resources'];
+    mockGetProviderConfig.mockReturnValue({
+      getOptions: jest.fn().mockResolvedValue({
+        llmConfig: {
+          model: 'gpt-6-luna',
+          modelKwargs: { plugins: [{ id: 'web' }] },
+          tools: [{ type: 'web_search' }],
+          tool_choice: 'required',
+        },
+        tools: [{ type: 'web_search' }],
+      }),
+      overrideProvider: 'ChatGPT',
+    });
+
+    const result = await initializeAgent(
+      {
+        req,
+        res,
+        agent,
+        loadTools,
+        endpointOption: {
+          endpoint: 'ChatGPT' as EModelEndpoint,
+          spec: 'nostromo-luna',
+          model: 'gpt-6-luna',
+          model_parameters: { model: 'gpt-6-luna' },
+        },
+        allowedProviders: new Set(['ChatGPT']),
+        isInitialAgent: true,
+        codeEnvAvailable: true,
+        skillAuthoringAvailable: true,
+      },
+      db,
+    );
+
+    expect(loadTools).not.toHaveBeenCalled();
+    expect(result.toolDefinitions).toEqual([]);
+    expect(result.tools).toEqual([]);
+    expect(result.codeEnvAvailable).toBe(false);
+    expect(result.skillAuthoringAvailable).toBe(false);
+    expect(result.model_parameters).not.toHaveProperty('tools');
+    expect(result.model_parameters).not.toHaveProperty('tool_choice');
+    expect((result.model_parameters as Record<string, unknown>).modelKwargs).not.toHaveProperty(
+      'plugins',
+    );
+  });
+});
+
 describe('initializeAgent — current content policy preflight', () => {
   beforeEach(() => {
     jest.clearAllMocks();

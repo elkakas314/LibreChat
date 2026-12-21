@@ -1740,6 +1740,8 @@ export const endpointSchema = baseEndpointSchema.merge(
       .refine((tenantId) => tenantId !== '__SYSTEM__', 'system tenant is not allowed')
       .optional(),
     apiKey: z.string(),
+    /** Uses the authenticated Sign in with ChatGPT transport instead of an API key. */
+    siwcOAuthTransport: z.boolean().optional(),
     /** Masked preview of the API key, stored at write time so admin
      * reads can show which key is configured without returning the secret. */
     apiKeyPreview: z.string().optional(),

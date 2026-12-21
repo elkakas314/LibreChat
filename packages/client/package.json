@@ -31,13 +31,19 @@
   "scripts": {
     "clean": "rimraf dist",
     "b:clean": "bun run rimraf dist",
-    "build": "npm run clean && tsdown",
-    "build:dev": "npm run clean && NODE_ENV=development tsdown",
-    "b:build": "bun run b:clean && bun run tsdown",
-    "build:watch": "tsdown --watch",
+    "build": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run build:raw",
+    "build:dev": "node ../../scripts/nostromo-resource-runner.mjs --require src -- npm run build:dev:raw",
+    "b:build": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run b:build:raw",
+    "build:watch": "node ../../scripts/nostromo-resource-runner.mjs --require src -- npm run build:watch:raw",
     "dev": "tsdown --watch",
-    "test": "jest",
-    "test:ci": "jest --ci"
+    "test": "node ../../scripts/nostromo-resource-runner.mjs --require src -- npm run test:raw",
+    "test:ci": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run test:ci:raw",
+    "build:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'npm run clean && tsdown'",
+    "test:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'jest'",
+    "test:ci:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'jest --ci'",
+    "build:dev:raw": "node ../../scripts/nostromo-resource-runner.mjs --require src -- /bin/sh -c 'npm run clean && NODE_ENV=development tsdown'",
+    "build:watch:raw": "node ../../scripts/nostromo-resource-runner.mjs --require src -- /bin/sh -c 'tsdown --watch'",
+    "b:build:raw": "node ../../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'bun run b:clean && bun run tsdown'"
   },
   "peerDependencies": {
     "@ariakit/react": "^0.4.29",
