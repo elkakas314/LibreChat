@@ -1,5 +1,6 @@
 const {
   createAgentTriggerService,
+  AgentTriggerExecutionError,
   createCheckpointDeletionReclaimer,
   createAgentContinuationResolver,
   createAgentEventContinueResolver,
@@ -37,6 +38,19 @@ const eventActorAdapter = createAgentEventContinueResolver({
   getGenerationJob: (conversationId) => GenerationJobManager.getJob(conversationId),
 });
 let service;
+let receiptDiagnosticRuntime;
+let whatsAppDispatch;
+const configureWhatsAppDispatch = (dispatch) => {
+  if (whatsAppDispatch || typeof dispatch !== 'function') throw Error('WHATSAPP_DISPATCH_CONFIGURATION_REJECTED');
+  whatsAppDispatch = dispatch;
+};
+// Configuration is internal bootstrap only; no HTTP setter or fallback.
+const configureReceiptDiagnostic = (runtime) => {
+  if (receiptDiagnosticRuntime || typeof runtime?.dispatch !== 'function')
+    throw Error('RECEIPT_DIAGNOSTIC_CONFIGURATION_REJECTED');
+  receiptDiagnosticRuntime = runtime;
+};
+
 const queuedTurnLifecycle = createAgentQueuedTurnLifecycle({
   methods,
   getGenerationJob: (conversationId) => GenerationJobManager.getJob(conversationId),
@@ -48,6 +62,20 @@ const queuedTurnLifecycle = createAgentQueuedTurnLifecycle({
 
 service = createAgentTriggerService({
   methods,
+  dispatchWhatsAppNotification: async (envelope, options) => {
+    if (!whatsAppDispatch) throw new AgentTriggerExecutionError('WhatsApp lane disabled', {
+      mode: 'fire', certainty: 'definite', retryable: false, code: 'WHATSAPP_LANE_DISABLED',
+    });
+    return whatsAppDispatch(envelope, options);
+  },
+  reconcileReceiptDiagnostics: (limit, activity) => receiptDiagnosticRuntime?.reconcile(limit, activity) ?? Promise.resolve(0),
+  dispatchReceiptDiagnostic: async (envelope, options) => {
+    if (!receiptDiagnosticRuntime)
+      throw new AgentTriggerExecutionError('Receipt diagnostic lane disabled', {
+        mode: 'fire', certainty: 'definite', retryable: false, code: 'RECEIPT_DIAGNOSTIC_DISABLED',
+      });
+    return receiptDiagnosticRuntime.dispatch(envelope, options);
+  },
   reclaimCheckpointDeletions: createCheckpointDeletionReclaimer((userId, tenantId) =>
     GenerationJobManager.getAccountCleanupJobIdsForUser(userId, tenantId),
   ),
@@ -83,6 +111,8 @@ const purgeAgentTriggerDeliveriesForUser = async (userId) => {
 
 module.exports = {
   initializeAgentTriggerService,
+  configureReceiptDiagnostic,
+  configureWhatsAppDispatch,
   stopAgentTriggerService,
   dispatchAgentTrigger: service.dispatch,
   enqueueAgentTrigger: service.enqueue,

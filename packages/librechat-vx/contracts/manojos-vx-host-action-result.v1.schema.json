@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manojos-vx-host-action-result.v1.schema.json",
+  "title": "MANOJOS VX host action result",
+  "description": "Proposed correlated host result. A timeout is UNKNOWN_OUTCOME; NOSTROMO must query by operation/correlation and must not replay material work automatically.",
+  "type": "object",
+  "required": ["contract_version", "target_id", "tenant_id", "session_id", "epoch", "correlation_id", "operation_id", "status", "observed_at", "receipt_ref", "readback_ref"],
+  "properties": {
+    "contract_version": { "const": "1.0" },
+    "target_id": { "const": "MANOJOS_VX" },
+    "tenant_id": { "type": "string", "minLength": 1 },
+    "session_id": { "type": "string", "minLength": 1 },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "correlation_id": { "type": "string", "minLength": 1 },
+    "operation_id": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["ACCEPTED", "DENIED", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN_OUTCOME"] },
+    "observed_at": { "type": "string", "minLength": 1 },
+    "receipt_ref": { "type": ["string", "null"] },
+    "readback_ref": { "type": ["string", "null"] },
+    "evidence_refs": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}

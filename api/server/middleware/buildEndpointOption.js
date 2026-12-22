@@ -20,6 +20,7 @@ const assistants = require('~/server/services/Endpoints/assistants');
 const { getEndpointsConfig } = require('~/server/services/Config');
 const agents = require('~/server/services/Endpoints/agents');
 const { updateFilesUsage } = require('~/models');
+const { resolveNostromoPreset } = require('../nostromo-objective-proposal-gate.cjs');
 
 const buildFunction = {
   [EModelEndpoint.agents]: agents.buildOptions,
@@ -116,9 +117,10 @@ async function buildEndpointOption(req, res, next) {
     const { modelSpec: currentModelSpec } = modelSpecResolution;
 
     try {
+      const selected = resolveNostromoPreset(req, endpoint, currentModelSpec, parsedBodyForModelSpec);
       const result = applyModelSpecPreset({
-        modelSpec: currentModelSpec,
-        parsedBody: parsedBodyForModelSpec,
+        modelSpec: selected.modelSpec,
+        parsedBody: selected.parsedBody,
         endpoint,
         endpointType,
         defaultParamsEndpoint,
@@ -140,9 +142,10 @@ async function buildEndpointOption(req, res, next) {
       const { modelSpec } = modelSpecResolution;
 
       try {
+        const selected = resolveNostromoPreset(req, endpoint, modelSpec, parsedBody);
         const result = applyModelSpecPreset({
-          modelSpec,
-          parsedBody,
+          modelSpec: selected.modelSpec,
+          parsedBody: selected.parsedBody,
           endpoint,
           endpointType,
           defaultParamsEndpoint,

@@ -70,6 +70,13 @@ const restoreResumeContext = async (req, res, next) => {
   next();
 };
 
+// NOSTROMO_VERIFIED_RESULT_RETURN_V1: same native authenticated generation route.
+router.use((req,res,next)=>{
+  if(typeof req.body?.clientRequestId!=='string'||!req.body.clientRequestId.startsWith('nostromo-result:'))return next();
+  const admit=req.app.locals.nostromoVerifiedResultAdmission;
+  if(typeof admit!=='function')return res.status(503).json({error:'VERIFIED_RESULT_NOT_CONFIGURED',authority:false});
+  return admit(req,res,next);
+});
 router.use(restoreResumeContext);
 router.use(
   createMessageFilterPii({

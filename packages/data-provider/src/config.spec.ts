@@ -97,6 +97,20 @@ describe('tenant-scoped custom endpoints', () => {
   });
 });
 
+describe('SIWC custom endpoint configuration', () => {
+  it('accepts the server-owned SIWC transport marker', () => {
+    expect(
+      endpointSchema.parse({
+        name: 'ChatGPT',
+        apiKey: 'siwc-managed-no-secret',
+        baseURL: 'https://api.openai.com/v1',
+        siwcOAuthTransport: true,
+        models: { default: ['gpt-6-luna'], fetch: false },
+      }),
+    ).toMatchObject({ siwcOAuthTransport: true });
+  });
+});
+
 describe('agent model response timeouts', () => {
   it('ships finite defaults and accepts explicit overrides including disabled timeouts', () => {
     expect(agentsEndpointSchema.parse({})).toMatchObject({

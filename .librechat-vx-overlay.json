@@ -1,0 +1,7 @@
+{
+  "schema": "libre-chat-vx.overlay-install.v1",
+  "upstreamCommit": "f10b1d91f1eee3a2c82d5247bf620351486b7c1b",
+  "packagePath": "packages/librechat-vx",
+  "featureFlag": "localStorage[librechat-vx-cockpit]=1",
+  "mutationEnabled": false
+}

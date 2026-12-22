@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manojos-vx-host-readback.v1.schema.json",
+  "title": "Authenticated MANOJOS VX readback",
+  "description": "Proposed read-only host envelope. NOSTROMO accepts a value only after session, ACL, freshness and evidence verification.",
+  "type": "object",
+  "required": [
+    "contract_version", "target_id", "principal_ref", "tenant_id", "session_id", "epoch",
+    "correlation_id", "operation", "status", "observed_at", "source_revision", "evidence_refs",
+    "authenticated", "acl_verified", "verification_passed"
+  ],
+  "properties": {
+    "contract_version": { "const": "1.0" },
+    "target_id": { "const": "MANOJOS_VX" },
+    "principal_ref": { "type": "string", "minLength": 8, "maxLength": 180 },
+    "tenant_id": { "type": "string", "minLength": 8, "maxLength": 180 },
+    "session_id": { "type": "string", "minLength": 8, "maxLength": 180 },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "correlation_id": { "type": "string", "minLength": 8, "maxLength": 180 },
+    "operation": { "enum": ["health", "readiness", "status", "capabilities"] },
+    "status": { "enum": ["OK", "STALE", "UNAVAILABLE", "ERROR"] },
+    "observed_at": { "type": "string", "format": "date-time" },
+    "source_revision": { "type": "string", "minLength": 8, "maxLength": 180 },
+    "evidence_refs": { "type": "array", "items": { "type": "string", "minLength": 8, "maxLength": 180 } },
+    "receipt_ref": { "type": ["string", "null"], "minLength": 8, "maxLength": 180 },
+    "authenticated": { "type": "boolean" },
+    "acl_verified": { "type": "boolean" },
+    "verification_passed": { "type": "boolean" },
+    "value": {}
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "OK" } } },
+      "then": { "properties": { "evidence_refs": { "minItems": 1 } } }
+    }
+  ]
+}

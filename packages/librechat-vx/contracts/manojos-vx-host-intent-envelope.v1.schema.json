@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manojos-vx-host-intent-envelope.v1.schema.json",
+  "title": "NOSTROMO to MANOJOS VX host intent envelope",
+  "description": "Proposed ABI only. MANOJOS VX must validate identity, policy, risk and host capability independently. This request is not authorization.",
+  "type": "object",
+  "required": ["contract_version", "target_id", "tenant_id", "session_id", "epoch", "correlation_id", "operation_id", "capability_ref", "capability_manifest_revision", "operation_schema_ref", "required_scopes", "operation", "input", "idempotency_key", "expires_at"],
+  "properties": {
+    "contract_version": { "const": "1.0" },
+    "target_id": { "const": "MANOJOS_VX" },
+    "tenant_id": { "type": "string", "minLength": 1 },
+    "session_id": { "type": "string", "minLength": 1 },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "correlation_id": { "type": "string", "minLength": 1 },
+    "operation_id": { "type": "string", "minLength": 1 },
+    "capability_ref": { "type": "string", "minLength": 1 },
+    "capability_manifest_revision": { "type": "string", "minLength": 1 },
+    "operation_schema_ref": { "type": "string", "minLength": 1 },
+    "required_scopes": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "operation": { "type": "string", "minLength": 1 },
+    "input": { "type": "object" },
+    "expected_state": { "type": ["object", "null"] },
+    "idempotency_key": { "type": "string", "minLength": 1 },
+    "authorization_ref": { "type": ["string", "null"] },
+    "expires_at": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false
+}

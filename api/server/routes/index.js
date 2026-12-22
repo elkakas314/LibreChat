@@ -41,6 +41,8 @@ const auth = require('./auth');
 const keys = require('./keys');
 const user = require('./user');
 const mcp = require('./mcp');
+// NOSTROMO_SIWC_ROUTE_MOUNT_V1
+const siwc = require('./nostromo-siwc');
 const rum = require('./rum');
 const insights = require('./insights');
 
@@ -48,6 +50,7 @@ module.exports = {
   insights,
   rum,
   mcp,
+  siwc,
   auth,
   adminAuth,
   adminConfig,

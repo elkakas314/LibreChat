@@ -1,4 +1,6 @@
 const { logger } = require('@librechat/data-schemas');
+const { createSiwcAgentClientRunAgent } = require('@librechat/vx/dist/src/llm/siwcOpenAiFetch.js');
+const { bindNativeOllamaRouteToAgentClient, createNativeOllamaContextGuardFetch, assertNativeExecutionToolScope } = require('@librechat/vx/dist/src/llm/nativeOllamaAgentClientBinding.js');
 const { createContentAggregator, GraphNodeKeys } = require('@librechat/agents');
 const {
   resolveSender,
@@ -438,6 +440,8 @@ const initializeClientWithProvider = async ({
   const endpointTokenConfigByAgentId = new Map();
 
   const invokedSkillIdentities = new Map();
+  /* NOSTROMO_AGENT_TOOL_SCOPE_V1 */
+  let nativeOllamaRunBinding;
   const toolExecuteOptions = {
     // Keep foreground cancellation owned by this request even when the agents
     // SDK rebuilds a graph for approval resume. The SDK event's breaker signal
@@ -454,10 +458,14 @@ const initializeClientWithProvider = async ({
       runSignal,
       executionContext,
     ) => {
+      if (nostromoProposalOnly) throw new Error('NOSTROMO_PROPOSAL_TOOL_EXECUTION_DENIED');
       const ctx = runFileBindings.getContext(agentId, executionContext) ?? {};
       logger.debug(`[ON_TOOL_EXECUTE] ctx found: ${!!ctx.userMCPAuthMap}, agent: ${ctx.agent?.id}`);
       logger.debug(`[ON_TOOL_EXECUTE] toolRegistry size: ${ctx.toolRegistry?.size ?? 'undefined'}`);
 
+      if (nativeOllamaRunBinding?.executionToolScope) {
+        assertNativeExecutionToolScope(nativeOllamaRunBinding.executionToolScope, agentId, toolNames);
+      }
       const result = await loadToolsForExecution({
         req,
         res,
@@ -606,6 +614,65 @@ const initializeClientWithProvider = async ({
     requestConversationPromise,
     toolRoleGrantsPromise,
   ]);
+  // NOSTROMO_NATIVE_AGENTCLIENT_INITIALIZATION_V5: keep SIWC consent routing before initialization; local Ollama waits for hydrated turn inputs.
+  const authenticatedUserId = req.user?.id?.toString?.();
+  // A conversational NOSTROMO turn may propose an objective, but tool authority
+  // belongs only to the separately confirmed objective runtime. Keep this tied
+  // to the authenticated, server-resolved Luna profile.
+  const nostromoProposalOnly =
+    Boolean(authenticatedUserId) &&
+    endpointOption?.endpoint === 'ChatGPT' &&
+    endpointOption?.spec === 'nostromo-luna' &&
+    endpointOption?.model === 'gpt-6-luna';
+  if (nostromoProposalOnly) {
+    if (endpointOption.addedConvo != null || runtimeRequestBody?.addedConvo != null) {
+      throw new Error('NOSTROMO_PROPOSAL_PARALLEL_DENIED');
+    }
+    primaryAgent.agent_ids = [];
+    primaryAgent.edges = [];
+    primaryAgent.subagents = undefined;
+    primaryAgent.tools = [];
+    primaryAgent.tool_options = {};
+    primaryAgent.tool_resources = undefined;
+    primaryAgent.skills = [];
+    primaryAgent.skills_enabled = false;
+  }
+  const routeContext = {
+    authenticatedUserId,
+    authenticatedTenantId: req.user?.tenantId ?? null,
+    agentId: primaryAgent?.id?.toString?.(),
+    agent: primaryAgent,
+    conversationId,
+    messages: runtimeRequestBody,
+  };
+  // NOSTROMO_EXECUTION_ONLY_GATE_BEGIN
+  // The existing governed objective runtime is the only admitted execution path.
+  // Until native ToolService has the same durable dispatch gate, do not let a
+  // normal agent chat bypass the objective/argument/receipt contract.
+  if (primaryAgent?.id?.toString?.() === 'agent_9ex2a9buul2cwzyo') {
+    throw new Error('NOSTROMO_EXECUTION_ONLY_USE_CONVERSATION_PROFILE');
+  }
+  // NOSTROMO_EXECUTION_ONLY_GATE_END
+  let siwcRunBinding;
+  const siwcResolver = req.app?.locals?.nostromoSiwc?.resolveAgentClientRunBinding;
+  const isNativeOllamaAgent =
+    primaryAgent?.provider === 'ollama' || primaryAgent?.provider === 'Ollama';
+  if (typeof siwcResolver === 'function' && !isNativeOllamaAgent) {
+    if (!authenticatedUserId) throw new Error('SIWC_AUTHENTICATED_USER_REQUIRED');
+    const resolved = await siwcResolver(routeContext);
+    if (resolved != null) {
+      if (!resolved.route || typeof resolved.fetch !== 'function') {
+        throw new Error('SIWC_AGENTCLIENT_BINDING_INVALID');
+      }
+      // Keep the transport off the agent clone; initializeAgent structured-clones its parameters.
+      Object.assign(primaryAgent, createSiwcAgentClientRunAgent(primaryAgent, resolved.route));
+      endpointOption.model_parameters = {
+        ...endpointOption.model_parameters,
+        ...primaryAgent.model_parameters,
+      };
+      siwcRunBinding = resolved;
+    }
+  }
   /** Preserve the owner-scoped fallback for loaders that share this request. */
   req.resolvedConversation = requestConversation;
   const { decision: codeEnvironmentDecision, conversation: admittedConversation } =
@@ -649,16 +716,34 @@ const initializeClientWithProvider = async ({
   const allowedProviders = new Set(appConfig?.endpoints?.[EModelEndpoint.agents]?.allowedProviders);
 
   /** Event-driven mode: only load tool definitions, not full instances */
-  const loadTools = createToolLoader(
-    req,
-    res,
-    signal,
-    streamId,
-    true,
-    jobCreatedAt,
-    upstreamTokenProvider,
-    upstreamTokenProviderResolver,
-  );
+  const loadTools = nostromoProposalOnly
+    ? async () => ({
+        tools: [],
+        toolDefinitions: [],
+        toolContextMap: {},
+        dynamicToolContextMap: {},
+        userMCPAuthMap: undefined,
+        toolRegistry: new Map(),
+        mcpAvailableTools: undefined,
+        requestScopedConnections: undefined,
+        hasDeferredTools: false,
+        mcpToolAliases: [],
+        actionsEnabled: false,
+        oauthActionToolNames: [],
+        primedCodeFiles: undefined,
+        codeExecutionContext: undefined,
+        repositoryInstructionSource: undefined,
+      })
+    : createToolLoader(
+        req,
+        res,
+        signal,
+        streamId,
+        true,
+        jobCreatedAt,
+        upstreamTokenProvider,
+        upstreamTokenProviderResolver,
+      );
   /** @type {Array<MongoFile>} */
   const requestFiles = req.body.files ?? [];
   /** @type {string | undefined} */
@@ -679,6 +764,7 @@ const initializeClientWithProvider = async ({
       : null;
 
   if (
+    !nostromoProposalOnly &&
     primaryAgent &&
     isEphemeralAgentId(primaryAgent.id) &&
     selectedModelSpec &&
@@ -734,18 +820,18 @@ const initializeClientWithProvider = async ({
       endpointOption,
       allowedProviders,
       isInitialAgent: true,
-      accessibleSkillIds: primaryScopedSkillIds,
-      skillAuthoringAvailable: primarySkillAuthoringAvailable,
-      codeEnvAvailable,
-      fileSearchAvailable,
-      backgroundToolsAvailable,
-      toolIntentsAvailable,
-      statefulSessionsAvailable,
+      accessibleSkillIds: nostromoProposalOnly ? [] : primaryScopedSkillIds,
+      skillAuthoringAvailable: !nostromoProposalOnly && primarySkillAuthoringAvailable,
+      codeEnvAvailable: !nostromoProposalOnly && codeEnvAvailable,
+      fileSearchAvailable: !nostromoProposalOnly && fileSearchAvailable,
+      backgroundToolsAvailable: !nostromoProposalOnly && backgroundToolsAvailable,
+      toolIntentsAvailable: !nostromoProposalOnly && toolIntentsAvailable,
+      statefulSessionsAvailable: !nostromoProposalOnly && statefulSessionsAvailable,
       allowedStatefulCodeEnvironments,
-      memoryAvailable,
+      memoryAvailable: !nostromoProposalOnly && memoryAvailable,
       skillStates,
       defaultActiveOnShare,
-      manualSkills,
+      manualSkills: nostromoProposalOnly ? undefined : manualSkills,
       signal,
     },
     {
@@ -773,6 +859,187 @@ const initializeClientWithProvider = async ({
     },
   );
 
+  if (nostromoProposalOnly) {
+    // Provider-native tools are attached after tool loading. Strip both surfaces
+    // before AgentClient can expose them to the model.
+    primaryConfig.agent_ids = [];
+    primaryConfig.edges = [];
+    primaryConfig.subagents = undefined;
+    primaryConfig.tools = [];
+    primaryConfig.toolDefinitions = [];
+    primaryConfig.toolRegistry = new Map();
+    primaryConfig.toolContextMap = {};
+    primaryConfig.dynamicToolContextMap = {};
+    primaryConfig.userMCPAuthMap = undefined;
+    primaryConfig.mcpAvailableTools = undefined;
+    primaryConfig.requestScopedConnections = undefined;
+    primaryConfig.hasDeferredTools = false;
+    primaryConfig.mcpToolAliases = [];
+    primaryConfig.actionsEnabled = false;
+    primaryConfig.backgroundToolNames = undefined;
+    primaryConfig.intentToolNames = undefined;
+    primaryConfig.semanticIntentToolNames = undefined;
+    primaryConfig.semanticIntentBlockedToolNames = undefined;
+    primaryConfig.model_parameters = { ...primaryConfig.model_parameters };
+    delete primaryConfig.model_parameters.tools;
+    delete primaryConfig.model_parameters.tool_choice;
+    delete primaryConfig.model_parameters.toolChoice;
+    const modelKwargs = primaryConfig.model_parameters.modelKwargs;
+    if (modelKwargs != null && typeof modelKwargs === 'object' && !Array.isArray(modelKwargs)) {
+      primaryConfig.model_parameters.modelKwargs = { ...modelKwargs };
+      delete primaryConfig.model_parameters.modelKwargs.plugins;
+    }
+  }
+
+  // NOSTROMO_NATIVE_AGENTCLIENT_INITIALIZATION_V5: the authenticated local route reader sees ACL-filtered tools and hydrated current-turn attachments.
+  const nativeResolver = req.app?.locals?.nostromoNativeInference?.resolveAgentClientRunBinding;
+  if (typeof nativeResolver === 'function' && (primaryAgent?.provider === 'ollama' || primaryAgent?.provider === 'Ollama')) {
+    if (!authenticatedUserId) throw new Error('NATIVE_OLLAMA_AUTHENTICATED_USER_REQUIRED');
+    let openRouterFreeApiKeyPromise;
+    const readOpenRouterFreeApiKey = () => {
+      if (!openRouterFreeApiKeyPromise) {
+        openRouterFreeApiKeyPromise = db.getUserKeyValues({ userId: authenticatedUserId, name: 'OpenRouter Gratis' })
+          .then((values) => typeof values?.apiKey === 'string' ? values.apiKey : undefined)
+          .catch(() => undefined);
+      }
+      return openRouterFreeApiKeyPromise;
+    };
+    const resolved = await nativeResolver({
+      ...routeContext,
+      readOpenRouterFreeApiKey,
+      messages: {
+        messageId: runtimeRequestBody?.messageId,
+        sourceUserMessageId: runtimeRequestBody?.parentMessageId,
+        conversationId,
+      },
+      agent: {
+        provider: primaryAgent.provider,
+        instructions: primaryAgent.instructions,
+        toolDefinitions: primaryConfig.toolDefinitions?.length ? primaryConfig.toolDefinitions : undefined,
+        maxContextTokens: primaryConfig.maxContextTokens,
+        model_parameters: {
+          num_ctx: primaryConfig.model_parameters?.num_ctx ?? primaryAgent.model_parameters?.num_ctx,
+          max_tokens: primaryConfig.model_parameters?.max_tokens ?? primaryAgent.model_parameters?.max_tokens,
+          num_predict: primaryConfig.model_parameters?.num_predict ?? primaryAgent.model_parameters?.num_predict,
+        },
+        currentRequestAttachments: (primaryConfig.currentRequestAttachments ?? [])
+          .map((file) => ({ type: file?.type })),
+        activeToolNames: [...(primaryConfig.toolRegistry?.entries() ?? [])].filter(([name, tool]) => tool?.name === name && tool.toolType === 'mcp' && tool.serverName === 'nostromo-local').map(([name]) => name),
+        activeToolDefinitionCount: Array.isArray(primaryConfig.toolDefinitions) &&
+          primaryConfig.toolDefinitions.length > 0
+          ? primaryConfig.toolDefinitions.length
+          : Array.isArray(primaryConfig.tools) ? primaryConfig.tools.length : 0,
+      },
+    });
+    if (resolved != null) {
+      if (!resolved.route) throw new Error('NATIVE_OLLAMA_AGENTCLIENT_BINDING_INVALID');
+      if (resolved.fetch !== undefined) {
+        const runAgent = resolved.agent;
+        const route = resolved.route;
+        if (route.provider !== 'OPENROUTER_FREE' || route.lane !== 'REMOTE_INFERENCE' ||
+            route.endpoint !== 'openrouter-free' || route.model !== 'openrouter/free' ||
+            route.nativeModel !== 'openrouter/free' || route.authority !== false ||
+            route.requiresGoalAgreement !== false || route.requiresReadbackBeforeResponse !== false ||
+            typeof resolved.fetch !== 'function' || !runAgent || runAgent.provider !== 'openAI' ||
+            runAgent.model !== 'openrouter/free' || runAgent.model_parameters?.apiKey !== 'nostromo-free-managed-no-secret' ||
+            runAgent.model_parameters?.baseURL !== 'https://openrouter.ai/api/v1' ||
+            !Array.isArray(runAgent.tools) || runAgent.tools.length !== 0 ||
+            (primaryConfig.toolDefinitions?.length ?? 0) > 0 || (primaryConfig.tools?.length ?? 0) > 0) {
+          throw new Error('NATIVE_OPENROUTER_FREE_AGENTCLIENT_BINDING_INVALID');
+        }
+        Object.assign(primaryAgent, runAgent);
+        primaryConfig.provider = 'openAI';
+        primaryConfig.model = runAgent.model;
+        primaryConfig.model_parameters = {
+          ...primaryConfig.model_parameters,
+          ...runAgent.model_parameters,
+        };
+        endpointOption.model_parameters = {
+          ...endpointOption.model_parameters,
+          ...runAgent.model_parameters,
+        };
+      } else {
+        const runAgent = bindNativeOllamaRouteToAgentClient(primaryAgent, resolved.route);
+        primaryConfig.model = runAgent.model;
+        primaryConfig.model_parameters = runAgent.model_parameters;
+        endpointOption.model_parameters = {
+          ...endpointOption.model_parameters,
+          ...runAgent.model_parameters,
+        };
+      }
+      if (resolved.executionToolScope) {
+        const scope = resolved.executionToolScope;
+        const allowed = new Set(scope.toolNames);
+        assertNativeExecutionToolScope(scope, primaryConfig.id, [...allowed]);
+        // Scoped schemas are direct; do not carry a search tool for the full catalog.
+        primaryConfig.toolRegistry = new Map([...primaryConfig.toolRegistry].filter(([name]) => allowed.has(name))
+          .map(([name, tool]) => [name, { ...tool, defer_loading: false }]));
+        primaryConfig.toolDefinitions = [...primaryConfig.toolRegistry.values()];
+        primaryConfig.tools = (primaryConfig.tools ?? []).filter(tool => allowed.has(typeof tool === 'string' ? tool : tool?.name));
+        primaryConfig.hasDeferredTools = false;
+        primaryAgent.tools = (primaryAgent.tools ?? []).filter(name => allowed.has(name));
+      }
+      nativeOllamaRunBinding = resolved;
+    }
+  }
+
+  if (nativeOllamaRunBinding) {
+    primaryConfig.model_parameters = {
+      ...primaryConfig.model_parameters,
+      model: nativeOllamaRunBinding.route.nativeModel,
+    };
+  }
+
+  if (nativeOllamaRunBinding?.contextGuardPolicy) {
+    const configuration = primaryConfig.model_parameters?.configuration ?? {};
+    primaryConfig.model_parameters = {
+      ...primaryConfig.model_parameters,
+      configuration: {
+        ...configuration,
+        fetch: createNativeOllamaContextGuardFetch({
+          policy: nativeOllamaRunBinding.contextGuardPolicy,
+          executionToolScope: nativeOllamaRunBinding.executionToolScope,
+          getSnapshot: () => contextUsageSink.latest,
+          getSnapshotSequence: () => contextUsageSink.count,
+          getCalibration: () => {
+            const snapshot = contextUsageSink.latest;
+            return snapshot ? {
+              provider: snapshot.provider,
+              model: snapshot.model,
+              ratio: snapshot.calibrationRatio,
+            } : null;
+          },
+          transport: configuration.fetch ?? fetch,
+        }),
+      },
+    };
+  }
+
+  if (nativeOllamaRunBinding?.fetch) {
+    primaryConfig.model_parameters = {
+      ...primaryConfig.model_parameters,
+      configuration: {
+        ...(primaryConfig.model_parameters?.configuration ?? {}),
+        fetch: nativeOllamaRunBinding.fetch,
+      },
+    };
+  }
+
+  if (siwcRunBinding) {
+    const route = siwcRunBinding.route;
+    primaryConfig.model_parameters = {
+      ...primaryConfig.model_parameters,
+      model: route.nativeModel,
+      apiKey: 'siwc-managed-no-secret',
+      siwcOAuthTransport: true,
+      useResponsesApi: true,
+      configuration: {
+        ...(primaryConfig.model_parameters?.configuration ?? {}),
+        fetch: siwcRunBinding.fetch,
+      },
+    };
+  }
+
   /** Price emitted usage with the primary agent's resolved endpoint config so
    *  custom-endpoint agents reflect configured rates (mirrors the AgentClient
    *  spending path, which reads the same config). */
@@ -791,7 +1058,9 @@ const initializeClientWithProvider = async ({
     edges: discoveredEdges,
     userMCPAuthMap: discoveredMCPAuthMap,
     skippedAgentIds: discoveredSkippedIds,
-  } = await discoverConnectedAgents(
+  } = nostromoProposalOnly
+    ? {agentConfigs: new Map(), edges: [], userMCPAuthMap: undefined, skippedAgentIds: []}
+    : await discoverConnectedAgents(
     {
       req,
       res,
@@ -891,7 +1160,9 @@ const initializeClientWithProvider = async ({
   let edges = discoveredEdges;
 
   /** Multi-Convo: Process addedConvo for parallel agent execution */
-  const { userMCPAuthMap: updatedMCPAuthMap } = await processAddedConvo({
+  const { userMCPAuthMap: updatedMCPAuthMap } = nostromoProposalOnly
+    ? {userMCPAuthMap: undefined}
+    : await processAddedConvo({
     req,
     res,
     loadTools,
@@ -946,7 +1217,7 @@ const initializeClientWithProvider = async ({
     requestConversation?.subagentThread?.depth ?? 0,
   );
   const subagentsCapabilityEnabled = enabledCapabilities.has(AgentCapabilities.subagents);
-  const subagentsAvailableForRun = subagentsCapabilityEnabled && !atSubagentThreadDepthLimit;
+  const subagentsAvailableForRun = !nostromoProposalOnly && subagentsCapabilityEnabled && !atSubagentThreadDepthLimit;
   /** Track skipped ids locally so repeated failures short-circuit within
    *  the subagent loading loop. Seeded from the discovery helper's skip
    *  list so agents that already failed handoff loading don't get retried. */
@@ -1604,7 +1875,7 @@ const initializeClientWithProvider = async ({
         (config.subagentGraphConfigs?.length ?? 0) > 0),
   );
   const trustedSubagentTasks =
-    backgroundToolsAvailable &&
+    !nostromoProposalOnly && backgroundToolsAvailable &&
     typeof req.user?.id === 'string' &&
     req.user.id !== '' &&
     typeof conversationId === 'string' &&
@@ -1853,7 +2124,14 @@ const initializeClientWithProvider = async ({
     resendFiles: primaryConfig.resendFiles ?? true,
     imageDetail: primaryConfig.imageDetail,
     maxContextTokens: primaryConfig.maxContextTokens,
-    endpoint: isEphemeralAgentId(primaryConfig.id) ? primaryConfig.endpoint : EModelEndpoint.agents,
+    // Keep public model-spec identity separate from the internal SIWC provider.
+    // NOSTROMO_SIWC_PUBLIC_ENDPOINT_BEGIN
+    endpoint: isEphemeralAgentId(primaryConfig.id)
+      ? (siwcRunBinding && endpointOption.endpoint === 'ChatGPT' &&
+          endpointOption.spec === 'nostromo-luna' && siwcRunBinding.route.nativeModel === 'gpt-6-luna'
+          ? 'ChatGPT' : primaryConfig.endpoint)
+      : EModelEndpoint.agents,
+    // NOSTROMO_SIWC_PUBLIC_ENDPOINT_END
     subagentAggregatorsByToolCallId,
     subagentTasks,
     runFiles: runFileBindings.session,
@@ -1874,6 +2152,19 @@ const initializeClientWithProvider = async ({
     checkpointNamespace,
     mcpRequestBody: runtimeRequestBody,
   });
+
+  if (nativeOllamaRunBinding?.contextGuardPolicy) {
+    const policy = nativeOllamaRunBinding.contextGuardPolicy;
+    const publishSnapshot = contextUsageSink.onSnapshot;
+    contextUsageSink.onSnapshot = async (...args) => {
+      const snapshot = contextUsageSink.latest;
+      if (snapshot?.agentId === policy.agentId) {
+        snapshot.provider = policy.provider;
+        snapshot.model = policy.model;
+      }
+      await publishSnapshot?.(...args);
+    };
+  }
 
   if (streamId) {
     GenerationJobManager.setCollectedUsage(streamId, collectedUsage, jobCreatedAt);

@@ -1160,6 +1160,7 @@ router.get('/connection/status/:serverName', requireJwtAuth, configMiddleware, a
       requestScoped: serverStatus.requestScoped,
       configurationState: serverStatus.configurationState,
       authorizationState: serverStatus.authorizationState,
+      authorizationReadback: serverStatus.authorizationReadback,
       authorizationGeneration,
     });
   } catch (error) {

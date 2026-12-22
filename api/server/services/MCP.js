@@ -1576,12 +1576,17 @@ async function checkOAuthFlowStatus(userId, serverName, tenantId = getTenantId()
   }
 }
 
-async function hasDurableMCPAuthorization(userId, serverName, config, runtimeContext = {}) {
+async function inspectDurableMCPAuthorization(userId, serverName, config, runtimeContext = {}) {
   const userMCPAuthMap =
     runtimeContext.userMCPAuthMap ?? (await runtimeContext.loadUserMCPAuthMap?.());
   const customUserVars = getServerCustomUserVars(userMCPAuthMap, serverName);
   if (getMissingCustomUserVars(config, customUserVars).length > 0) {
-    return false;
+    return {
+      state: 'DISCONNECTED',
+      bindingVerified: false,
+      accessTokenExpiresAtMs: null,
+      refreshTokenExpiresAtMs: null,
+    };
   }
 
   const dbSourced = isUserSourced(config);
@@ -1618,9 +1623,14 @@ async function hasDurableMCPAuthorization(userId, serverName, config, runtimeCon
       allowlists.allowedAddresses,
     ))
   ) {
-    return false;
+    return {
+      state: 'DISCONNECTED',
+      bindingVerified: false,
+      accessTokenExpiresAtMs: null,
+      refreshTokenExpiresAtMs: null,
+    };
   }
-  return MCPTokenStorage.hasStoredAuthorization({
+  return MCPTokenStorage.inspectStoredAuthorization({
     userId,
     serverName,
     findToken,
@@ -1689,6 +1699,7 @@ async function getServerConnectionStatus(
   let finalConnectionState = baseConnectionState;
   let requiresOAuth = effectiveOAuth;
   let authorizationState = effectiveOAuth ? 'needs_authorization' : 'not_required';
+  let authorizationReadback;
 
   // connection state overrides specific to OAuth servers
   if (effectiveOAuth && baseConnectionState === 'connected') {
@@ -1715,11 +1726,24 @@ async function getServerConnectionStatus(
         requiresOAuth = true;
         finalConnectionState = 'connecting';
         authorizationState = 'authorizing';
-      } else if (await hasDurableMCPAuthorization(userId, serverName, config, runtimeContext)) {
-        /** OAuth readiness is durable even when this pod has no live connection. */
-        requiresOAuth = true;
-        finalConnectionState = 'connected';
-        authorizationState = 'authorized';
+      } else {
+        const durableAuthorization = await inspectDurableMCPAuthorization(
+          userId,
+          serverName,
+          config,
+          runtimeContext,
+        );
+        if (durableAuthorization.state !== 'DISCONNECTED') {
+          authorizationReadback = durableAuthorization;
+        }
+        if (
+          durableAuthorization.state === 'AUTHORIZED' ||
+          durableAuthorization.state === 'REFRESHABLE'
+        ) {
+          /** Authorization is durable, but transport remains disconnected until live readback. */
+          requiresOAuth = true;
+          authorizationState = 'authorized';
+        }
       }
     }
   }
@@ -1728,6 +1752,7 @@ async function getServerConnectionStatus(
     requiresOAuth,
     ...(requestScoped && { requestScoped: true }),
     ...(configurationState && { configurationState }),
+    ...(authorizationReadback && { authorizationReadback }),
     connectionState: finalConnectionState,
     authorizationState,
   };

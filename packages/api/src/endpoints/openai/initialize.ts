@@ -1,4 +1,4 @@
-import { ErrorTypes, EModelEndpoint, mapModelToAzureConfig } from 'librechat-data-provider';
+import { ErrorTypes, EModelEndpoint, mapModelToAzureConfig, ReasoningEffort } from 'librechat-data-provider';
 import type {
   InitializeResultBase,
   OpenAIConfigOptions,
@@ -56,6 +56,26 @@ export async function initializeOpenAI(
 
   const { key: expiresAt } = requestBody;
   const modelName = model_parameters?.model as string | undefined;
+  const hasSiwcMarker = model_parameters?.siwcOAuthTransport === true;
+  const siwcOAuthTransport =
+    hasSiwcMarker && model_parameters?.apiKey === 'siwc-managed-no-secret';
+  let siwcFetch: typeof fetch | undefined;
+  if (hasSiwcMarker) {
+    const req = 'req' in params ? params.req : undefined;
+    const siwcService = req?.app?.locals?.nostromoSiwcConnectionService as
+      | { createConversationFetch?: (userId: string, model: string) => typeof fetch }
+      | undefined;
+    if (
+      !siwcOAuthTransport ||
+      endpoint !== EModelEndpoint.openAI ||
+      modelName !== 'gpt-6-luna' ||
+      typeof user?.id !== 'string' ||
+      typeof siwcService?.createConversationFetch !== 'function'
+    ) {
+      throw new Error('SIWC_CONVERSATION_ROUTE_UNAVAILABLE');
+    }
+    siwcFetch = siwcService.createConversationFetch(user.id, modelName);
+  }
 
   const credentials = {
     [EModelEndpoint.openAI]: OPENAI_API_KEY,
@@ -75,8 +95,8 @@ export async function initializeOpenAI(
         groupMap: azureConfig.groupMap,
       })
     : null;
-  const needsUserKey = userProvidesKey && !mappedAzureConfig;
-  const needsUserURL = userProvidesURL && !mappedAzureConfig?.baseURL;
+  const needsUserKey = !siwcOAuthTransport && userProvidesKey && !mappedAzureConfig;
+  const needsUserURL = !siwcOAuthTransport && userProvidesURL && !mappedAzureConfig?.baseURL;
 
   let userValues: UserKeyValues | null = null;
   if (expiresAt && (needsUserKey || needsUserURL)) {
@@ -86,20 +106,33 @@ export async function initializeOpenAI(
     userValues = await db.getUserKeyValues({ userId: user?.id ?? '', name: endpoint });
   }
 
-  let apiKey = userProvidesKey
-    ? userValues?.apiKey
-    : credentials[endpoint as keyof typeof credentials];
-  const baseURL = userProvidesURL ? userValues?.baseURL : configuredBaseURL;
+  let apiKey = siwcOAuthTransport
+    ? 'siwc-managed-no-secret'
+    : userProvidesKey
+      ? userValues?.apiKey
+      : credentials[endpoint as keyof typeof credentials];
+  const baseURL = siwcOAuthTransport
+    ? undefined
+    : userProvidesURL
+      ? userValues?.baseURL
+      : configuredBaseURL;
 
-  const clientOptions: OpenAIConfigOptions = {
-    proxy: PROXY ?? undefined,
-    reverseProxyUrl: baseURL || undefined,
-    baseURLIsUserProvided: userProvidesURL,
-    allowedAddresses: appConfig?.endpoints?.allowedAddresses,
-    transportTimeouts: resolveModelTransportTimeouts(appConfig?.endpoints?.agents),
-    streaming: true,
-    ...getOpenAIEndpointParameters(appConfig, endpoint, modelName),
-  };
+  const clientOptions: OpenAIConfigOptions = siwcOAuthTransport
+    ? {
+        reverseProxyUrl: undefined,
+        headers: undefined,
+        transportTimeouts: resolveModelTransportTimeouts(appConfig?.endpoints?.agents),
+        streaming: true,
+      }
+    : {
+        proxy: PROXY ?? undefined,
+        reverseProxyUrl: baseURL || undefined,
+        baseURLIsUserProvided: userProvidesURL,
+        allowedAddresses: appConfig?.endpoints?.allowedAddresses,
+        transportTimeouts: resolveModelTransportTimeouts(appConfig?.endpoints?.agents),
+        streaming: true,
+        ...getOpenAIEndpointParameters(appConfig, endpoint, modelName),
+      };
 
   /**
    * Custom headers are forwarded only when the destination URL is admin-trusted.
@@ -162,7 +195,7 @@ export async function initializeOpenAI(
      * (endpoint over global `all`). Kept unresolved here so request-body
      * placeholders resolve at request time via `resolveConfigHeaders`.
      */
-    if (openAIHeaders) {
+    if (openAIHeaders && !siwcOAuthTransport) {
       clientOptions.headers = openAIHeaders;
     }
   }
@@ -187,11 +220,19 @@ export async function initializeOpenAI(
     throw new Error(`${endpoint} API Key not provided.`);
   }
 
-  const modelOptions = {
-    ...(model_parameters ?? {}),
-    model: modelName,
-    user: user?.id,
-  };
+  const modelOptions = siwcOAuthTransport
+    ? {
+        model: modelName,
+        useResponsesApi: true,
+        reasoning_effort: ReasoningEffort.high,
+        zdrEnabled: true,
+        user: undefined,
+      }
+    : {
+        ...(model_parameters ?? {}),
+        model: modelName,
+        user: user?.id,
+      };
 
   const finalClientOptions: OpenAIConfigOptions = {
     ...clientOptions,
@@ -199,6 +240,9 @@ export async function initializeOpenAI(
   };
 
   const options: InitializeResultBase = getOpenAIConfig(apiKey, finalClientOptions, endpoint);
+  if (siwcFetch) {
+    options.configOptions = { ...options.configOptions, fetch: siwcFetch };
+  }
   if (clientOptions.azure) {
     options.azureOptions = { ...clientOptions.azure };
   }

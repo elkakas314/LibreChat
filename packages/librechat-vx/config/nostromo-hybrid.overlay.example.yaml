@@ -1,0 +1,43 @@
+# NOSTROMO_HYBRID overlay contract.
+# No secret values belong in source. OAuth credentials stay in LibreChat's host-side secret store.
+
+nostromoHybrid:
+  enabled: true
+  architecture: NOSTROMO_HYBRID
+
+  inference:
+    owner: CHATGPT_SIWC
+    config: config/chatgpt_authorized.current.json
+    consentRequired: true
+    routeState: DISABLED_UNTIL_OAUTH_CONSENT_AND_LIVE_CANARY
+    paidFallbackAllowed: false
+    optionalReasoningRoute:
+      owner: CLOUDFLARE_AI_GATEWAY
+      automaticFallback: false
+      explicitAdmissionRequired: true
+
+  localVoice:
+    required: false
+    alias: nostromo-agent-local
+    model: qwen3:4b-instruct-2507-q4_K_M
+    gpuRequired: true
+    cpuFallback: false
+    baseURL: "${NOSTROMO_LOCAL_MODEL_BASE_URL}"
+    lifecycle: optional-on-demand
+    idleUnload: true
+
+  manojos3LiteLlm:
+    role: INTERNAL_ADVISORY_COMPATIBILITY
+    primaryForLibreChat: false
+
+  actions:
+    owner: NOSTROMO_LOCAL_MCP
+    enabledByDefault: false
+    enabledEnv: NOSTROMO_MCP_ENABLED
+    lifecycle: ON_DEMAND_SELECTED_AGENT_IDLE_TIMEOUT
+    directControlPlaneCalls: false
+
+  hud:
+    modelIndependent: true
+    inferenceProjection: provider-status-view
+    sourceOfMaterialTruth: structured-target-readback

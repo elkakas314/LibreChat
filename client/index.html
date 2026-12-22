@@ -196,14 +196,20 @@
             if (!el || !el.tagName) {
               return;
             }
+            var assetUrl = el.src || el.href || '';
             var failedScript = el.tagName === 'SCRIPT' && el.src;
             var failedPreload =
-              el.tagName === 'LINK' && /preload/.test(el.rel || '') && /\.js$/.test(el.href || '');
-            if (failedScript || failedPreload) {
+              el.tagName === 'LINK' && /preload/.test(el.rel || '') && /\.js(?:[?#]|$)/i.test(assetUrl);
+            var failedStylesheet =
+              el.tagName === 'LINK' &&
+              (/stylesheet/i.test(el.rel || '') || /preload/i.test(el.rel || '')) &&
+              ((el.as || '').toLowerCase() === 'style' || /\.css(?:[?#]|$)/i.test(assetUrl));
+            if (failedScript || failedPreload || failedStylesheet) {
               var isRumBootstrap = el.getAttribute('data-lc-rum-bootstrap') === 'true';
               window.__lcRumPush('asset-load-error', {
                 tagName: el.tagName,
-                assetUrl: el.src || el.href,
+                assetUrl: assetUrl,
+                assetType: failedStylesheet ? 'stylesheet' : 'script',
                 optional: isRumBootstrap,
               });
               if (isRumBootstrap) {
@@ -216,12 +222,17 @@
         );
         window.addEventListener('unhandledrejection', function (event) {
           var message = event.reason && event.reason.message;
-          if (
-            typeof message === 'string' &&
-            (message.indexOf('dynamically imported module') !== -1 ||
-              message.indexOf('Importing a module script failed') !== -1)
-          ) {
-            window.__lcRumPush('dynamic-import-error');
+          if (typeof message !== 'string') {
+            return;
+          }
+          var failedCssPreload =
+            message.indexOf('Unable to preload CSS for') !== -1 ||
+            message.indexOf('Loading CSS chunk') !== -1;
+          var failedDynamicImport =
+            message.indexOf('dynamically imported module') !== -1 ||
+            message.indexOf('Importing a module script failed') !== -1;
+          if (failedCssPreload || failedDynamicImport) {
+            window.__lcRumPush(failedCssPreload ? 'stylesheet-preload-error' : 'dynamic-import-error');
             window.__lcRecoverStaleAssets();
           }
         });

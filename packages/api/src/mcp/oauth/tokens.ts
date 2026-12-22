@@ -362,12 +362,17 @@ export class MCPTokenStorage {
     };
   }
 
-  /** Returns whether storage contains a currently usable, generation-bound authorization. */
-  static async hasStoredAuthorization({
+  /**
+   * Reads authorization state without redeeming, refreshing, or returning stored credentials.
+   * Expiry values come from token-record metadata; client binding is validated before a
+   * usable state is reported.
+   */
+  static async inspectStoredAuthorization({
     userId,
     serverName,
     findToken,
     validateClientBinding,
+    now = new Date(),
   }: {
     userId: string;
     serverName: string;
@@ -376,8 +381,21 @@ export class MCPTokenStorage {
       clientInfo: OAuthClientInformation,
       storedMetadata: Partial<OAuthStoredClientMetadata>,
     ) => void;
-  }): Promise<boolean> {
+    now?: Date;
+  }): Promise<{
+    state: 'AUTHORIZED' | 'REFRESHABLE' | 'DISCONNECTED' | 'UNKNOWN';
+    bindingVerified: boolean;
+    accessTokenExpiresAtMs: number | null;
+    refreshTokenExpiresAtMs: number | null;
+  }> {
     const identifier = `mcp:${serverName}`;
+    const expiresAtMs = (value: Date | null | undefined): number | null => {
+      if (!value) {
+        return null;
+      }
+      const timestamp = value.getTime();
+      return Number.isFinite(timestamp) ? timestamp : null;
+    };
     try {
       const [accessTokenData, clientInfoData] = await Promise.all([
         findToken({ userId, type: 'mcp_oauth', identifier }),
@@ -385,32 +403,42 @@ export class MCPTokenStorage {
       ]);
       const clientCredentialSetId = getCredentialSetId(clientInfoData);
       const accessCredentialSetId = getCredentialSetId(accessTokenData);
-      let hasUsableAuthorization = false;
       if (accessTokenData) {
         if (!accessCredentialSetId || clientCredentialSetId !== accessCredentialSetId) {
-          return false;
-        }
-        if (!accessTokenData.expiresAt || accessTokenData.expiresAt > new Date()) {
-          hasUsableAuthorization = true;
+          return {
+            state: 'DISCONNECTED',
+            bindingVerified: false,
+            accessTokenExpiresAtMs: null,
+            refreshTokenExpiresAtMs: null,
+          };
         }
       }
 
-      if (!hasUsableAuthorization) {
-        const refreshTokenData = await findToken({
+      const hasUsableAccessToken =
+        !!accessTokenData && (!accessTokenData.expiresAt || accessTokenData.expiresAt > now);
+      let refreshTokenData: IToken | null | undefined;
+      let hasUsableRefreshToken = false;
+      if (!hasUsableAccessToken) {
+        refreshTokenData = await findToken({
           userId,
           type: 'mcp_oauth_refresh',
           identifier: `${identifier}:refresh`,
         });
         const refreshCredentialSetId = getCredentialSetId(refreshTokenData);
-        hasUsableAuthorization =
+        hasUsableRefreshToken =
           !!refreshCredentialSetId &&
           refreshCredentialSetId === clientCredentialSetId &&
           (!accessCredentialSetId || refreshCredentialSetId === accessCredentialSetId) &&
-          (!refreshTokenData?.expiresAt || refreshTokenData.expiresAt > new Date());
+          (!refreshTokenData?.expiresAt || refreshTokenData.expiresAt > now);
       }
 
-      if (!hasUsableAuthorization || !clientInfoData?.token) {
-        return false;
+      if ((!hasUsableAccessToken && !hasUsableRefreshToken) || !clientInfoData?.token) {
+        return {
+          state: 'DISCONNECTED',
+          bindingVerified: false,
+          accessTokenExpiresAtMs: null,
+          refreshTokenExpiresAtMs: null,
+        };
       }
 
       const clientInfo = JSON.parse(
@@ -423,9 +451,21 @@ export class MCPTokenStorage {
           `${this.getLogPrefix(userId, serverName)} Stored authorization no longer matches the configured OAuth binding`,
           { error },
         );
-        return false;
+        return {
+          state: 'DISCONNECTED',
+          bindingVerified: false,
+          accessTokenExpiresAtMs: null,
+          refreshTokenExpiresAtMs: null,
+        };
       }
-      return true;
+      return {
+        state: hasUsableAccessToken ? 'AUTHORIZED' : 'REFRESHABLE',
+        bindingVerified: true,
+        accessTokenExpiresAtMs: expiresAtMs(accessTokenData?.expiresAt),
+        refreshTokenExpiresAtMs: hasUsableRefreshToken
+          ? expiresAtMs(refreshTokenData?.expiresAt)
+          : null,
+      };
     } catch (error) {
       logger.warn(
         `${this.getLogPrefix(userId, serverName)} Failed to inspect stored authorization`,
@@ -433,8 +473,21 @@ export class MCPTokenStorage {
           error,
         },
       );
-      return false;
+      return {
+        state: 'UNKNOWN',
+        bindingVerified: false,
+        accessTokenExpiresAtMs: null,
+        refreshTokenExpiresAtMs: null,
+      };
     }
+  }
+
+  /** Returns whether storage contains a usable, generation-bound authorization. */
+  static async hasStoredAuthorization(
+    params: Parameters<typeof MCPTokenStorage.inspectStoredAuthorization>[0],
+  ): Promise<boolean> {
+    const status = await this.inspectStoredAuthorization(params);
+    return status.state === 'AUTHORIZED' || status.state === 'REFRESHABLE';
   }
 
   /**

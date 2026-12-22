@@ -1,0 +1,116 @@
+{
+  "schema": "libre-chat-vx.nostromo-autonomo.v1",
+  "product": "NOSTROMO",
+  "mode": "AUTONOMO_LOCAL_TERMINAL",
+  "status": "SOURCE_CANDIDATE_NOT_INSTALLED",
+  "backend": "LIBRECHAT_NATIVE_AGENT",
+  "llm": {
+    "preferred": "CHATGPT_SIWC_IF_AUTHORIZED_AND_SUPPORTED",
+    "fallback": [
+      "VERIFIED_ROUTER_ZERO_COST",
+      "LOCAL_CPU_GPU_CANARY"
+    ],
+    "chatgptLive": "NO_VERIFICADO",
+    "gpu4gbMock": "MOCK_VERIFIED_BY_OPERATOR_NOT_PHYSICAL_VRAM_PROOF",
+    "gpu4gbMockEvidence": "OPERATOR_REPORTED_NO_INDEPENDENT_HARDWARE_READBACK"
+  },
+  "mcp": {
+    "name": "nostromo-local",
+    "type": "stdio",
+    "server": "~/librechat/nostromo/mcp/server.mjs",
+    "entry": "librechat.yaml:mcpServers.nostromo-local",
+    "singleVisibleMcp": true,
+    "enabled": false,
+    "allowedRoots": [],
+    "localApprovalDir": "NOT_CONFIGURED",
+    "terminalR0": "SOURCE_TESTED_ONLY",
+    "terminalR2": "EXACT_HUMAN_LOCAL_APPROVAL_REQUIRED",
+    "catalogTool": "nostromo_herramientas",
+    "toolAllowlistEnv": "NOSTROMO_TOOL_SET",
+    "defaultTools": [
+      "nostromo_estado",
+      "nostromo_herramientas",
+      "nostromo_terminal_preparar",
+      "nostromo_tarea_iniciar",
+      "nostromo_tarea_estado",
+      "nostromo_tarea_cancelar"
+    ],
+    "changes": "OWNER_CONFIG_AT_MCP_START_NO_AGENT_PRIVILEGE_MINT"
+  },
+  "manojosReadback": {
+    "product": "MANOJOS",
+    "endpoint": "http://127.0.0.1:8891/mcp",
+    "serverName": "manojos-readonly",
+    "route": "/api/nostromo/targets/manojos/readback",
+    "status": "SOURCE_READY_NOT_INSTALLED",
+    "peerAuthentication": "NOT_CONFIGURED",
+    "authority": false,
+    "agentToolBinding": false
+  },
+  "toolFlow": "USER_CHAT->LLM->NATIVE_AGENT->SINGLE_MCP->LOCAL_OS_PROCESS->STDOUT_STDERR_EXIT_CODE",
+  "independentOf": [
+    "MANOJOS3",
+    "HOST_CONTROL",
+    "VX13",
+    "ORACULO"
+  ],
+  "futureIntegrations": [
+    "MANOJOS",
+    "HOST_CONTROL",
+    "VX13",
+    "ORACULO"
+  ],
+  "futureEnabled": false,
+  "visual": "FOUR_EXCLUSIVE_FOCUS_MODES_TENTACULO_HUB_SOURCE",
+  "authorization": "LEAST_PRIVILEGE_R0_AUTONOMY_R2_SINGLE_USE_LOCAL_APPROVAL",
+  "statusSeparation": [
+    "SOURCE",
+    "CONFIGURED",
+    "LIVE",
+    "VERIFIED"
+  ],
+  "materialVerified": false,
+  "hub": {
+    "kind": "TENTACULO_HUB_CONTEXTUAL_SOURCE_INVENTORY",
+    "entry": "src/hud/nostromoHub.ts",
+    "component": "src/ui/TentaculoHub.tsx",
+    "defaultOpen": false,
+    "localFirst": true,
+    "status": "SOURCE_NOT_HOST_BOUND",
+    "autonomousAgent": "nostromo-autonomo",
+    "localMcp": "nostromo-local",
+    "futureTargets": [
+      "MANOJOS",
+      "VX13",
+      "ORACULO"
+    ],
+    "executionAuthority": false,
+    "observedRuntime": false
+  },
+  "modes": {
+    "AUTONOMO": {
+      "agent": "nostromo-autonomo",
+      "mcp": "nostromo-local",
+      "execution": "LOCAL_OS_USER",
+      "status": "SOURCE_NOT_INSTALLED"
+    },
+    "MANOJOS": {
+      "agent": "EXTERNAL",
+      "mcp": "OWN_MCP",
+      "execution": "TARGET_GOVERNED",
+      "status": "READBACK_SOURCE_READY_NOT_INSTALLED"
+    },
+    "VX13": {
+      "agent": "EXTERNAL",
+      "mcp": "TENTACULO_LINK",
+      "execution": "TARGET_GOVERNED",
+      "status": "NO_VERIFICADO"
+    },
+    "ORACULO": {
+      "agent": "EXTERNAL",
+      "mcp": "OWN_ADVISORY",
+      "execution": "TARGET_GOVERNED",
+      "status": "NO_VERIFICADO"
+    }
+  }
+}

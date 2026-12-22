@@ -4039,6 +4039,25 @@ describe('AgentClient - titleConvo', () => {
       expect(generateTitleCall.clientOptions.model).toBe('gpt-3.5-turbo');
     });
 
+    it('skips a separate title inference for a bound SIWC Responses transport', async () => {
+      const previousApiKey = process.env.OPENAI_API_KEY;
+      process.env.OPENAI_API_KEY = 'unit-test-placeholder';
+      mockAgent.model_parameters = {
+        model: 'gpt-6-luna',
+        apiKey: 'siwc-managed-no-secret',
+        siwcOAuthTransport: true,
+        configuration: { fetch: jest.fn() },
+      };
+
+      try {
+        await client.titleConvo({ text: 'Hello there', abortController: new AbortController() });
+        expect(mockRun.generateTitle).not.toHaveBeenCalled();
+      } finally {
+        if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = previousApiKey;
+      }
+    });
+
     it('preserves Anthropic custom headers on title requests despite omitTitleOptions', async () => {
       const prevKey = process.env.ANTHROPIC_API_KEY;
       process.env.ANTHROPIC_API_KEY = 'sk-ant-test';

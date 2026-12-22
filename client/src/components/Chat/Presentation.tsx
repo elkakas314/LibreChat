@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useRecoilValue } from 'recoil';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { EModelEndpoint, FileSources, LocalStorageKeys } from 'librechat-data-provider';
+import type { TMessage } from 'librechat-data-provider';
 import type { ExtendedFile } from '~/common';
 import useResetArtifactsOnConversationChange from '~/hooks/Artifacts/useResetArtifactsOnConversationChange';
 import { ParentSubagentsProvider } from '~/components/Chat/Subagents/ParentSubagentsProvider';
@@ -11,14 +12,22 @@ import { EditorProvider, ArtifactsProvider } from '~/Providers';
 import { useDeleteFilesMutation } from '~/data-provider';
 import { SidePanelGroup } from '~/components/SidePanel';
 import AppChatSurface from '~/components/Chat/Surface';
+import { vxCockpitOpenAtom } from '~/components/VX/state';
 import { useSetFilesToDelete } from '~/hooks';
 import { failedFileIdsFrom } from '~/utils';
 import store from '~/store';
 
 const Artifacts = lazy(() => import('~/components/Artifacts/Artifacts'));
 const SubagentThreadPanel = lazy(() => import('~/components/Chat/Subagents/SubagentThreadPanel'));
+const VXCockpitBridge = lazy(() => import('~/components/VX/VXCockpitBridge'));
 
-export default function Presentation({ children }: { children: React.ReactNode }) {
+export default function Presentation({
+  children,
+  messages,
+}: {
+  children: React.ReactNode;
+  messages?: TMessage[] | null;
+}) {
   const artifacts = useRecoilValue(store.artifactsState);
   const artifactsVisibility = useRecoilValue(store.artifactsVisibility);
   // Render-gating the panel on `currentArtifactId != null` (in addition
@@ -29,12 +38,15 @@ export default function Presentation({ children }: { children: React.ReactNode }
   // arriving via SSE auto-focus through `ToolArtifactCard`'s mount effect
   // (gated on `isSubmitting`), restoring the legacy streaming UX.
   const currentArtifactId = useRecoilValue(store.currentArtifactId);
+  const conversation = useRecoilValue(store.conversationByIndex(0));
   const conversationId = useRecoilValue(store.conversationIdByIndex(0));
   const conversationEndpoint = useRecoilValue(store.effectiveEndpointByIndex(0));
   const conversationAgentId = useRecoilValue(store.conversationAgentIdByIndex(0));
   const isSubmitting = useRecoilValue(store.isSubmittingFamily(0));
   const selectedSubagent = useAtomValue(activeSubagentPanel);
   const setSelectedSubagent = useSetAtom(activeSubagentPanel);
+  const vxCockpitOpen = useAtomValue(vxCockpitOpenAtom);
+  const setVxCockpitOpen = useSetAtom(vxCockpitOpenAtom);
   const resetSelectedSubagent = useCallback(() => setSelectedSubagent(null), [setSelectedSubagent]);
   const previousConversationIdRef = useRef<string | null>(null);
 
@@ -138,7 +150,24 @@ export default function Presentation({ children }: { children: React.ReactNode }
     );
   }, [conversationId, selectedSubagent]);
 
-  const panelElement = artifactsElement ?? subagentElement;
+  const cockpitElement = vxCockpitOpen ? (
+    <Suspense fallback={null}>
+      <VXCockpitBridge
+        onClose={() => setVxCockpitOpen(false)}
+        conversationSpec={conversation?.spec}
+        publicEndpoint={conversation?.endpoint}
+        activity={{
+          conversationId: conversationId ?? null,
+          endpoint: conversationEndpoint ?? null,
+          agentId: conversationAgentId ?? null,
+          model: conversation?.model ?? null,
+          isSubmitting,
+          messages,
+        }}
+      />
+    </Suspense>
+  ) : null;
+  const panelElement = cockpitElement ?? artifactsElement ?? subagentElement;
 
   return (
     <DragDropWrapper className="relative flex w-full grow overflow-hidden bg-presentation">

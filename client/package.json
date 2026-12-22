@@ -6,16 +6,23 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "data-provider": "cd .. && npm run build:data-provider",
-    "build:file": "cross-env NODE_ENV=production vite build --debug > vite-output.log 2>&1",
-    "build": "cross-env NODE_ENV=production NODE_OPTIONS=--max-old-space-size=8192 vite build",
-    "build:ci": "cross-env NODE_ENV=development vite build --mode ci",
+    "build:file": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run build:file:raw",
+    "build": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run build:raw",
+    "build:ci": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run build:ci:raw",
     "dev": "cross-env NODE_ENV=development vite",
     "preview-prod": "cross-env NODE_ENV=development vite preview",
-    "test": "cross-env NODE_ENV=development jest --watch",
-    "test:ci": "cross-env NODE_ENV=development jest --ci --logHeapUsage",
-    "b:test": "NODE_ENV=test bunx jest --watch",
-    "b:build": "NODE_ENV=production bun --bun vite build",
-    "b:dev": "NODE_ENV=development bunx vite"
+    "test": "node ../scripts/nostromo-resource-runner.mjs --require src -- npm run test:raw",
+    "test:ci": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run test:ci:raw",
+    "b:test": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run b:test:raw",
+    "b:build": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- npm run b:build:raw",
+    "b:dev": "NODE_ENV=development bunx vite",
+    "build:file:raw": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'cross-env NODE_ENV=production vite build --debug > vite-output.log 2>&1'",
+    "build:raw": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'cross-env NODE_ENV=production NODE_OPTIONS=--max-old-space-size=8192 vite build'",
+    "build:ci:raw": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'cross-env NODE_ENV=development vite build --mode ci'",
+    "test:raw": "node ../scripts/nostromo-resource-runner.mjs --require src -- /bin/sh -c 'cross-env NODE_ENV=development jest --watch'",
+    "test:ci:raw": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'cross-env NODE_ENV=development jest --ci --logHeapUsage'",
+    "b:test:raw": "node ../scripts/nostromo-resource-runner.mjs --require src -- /bin/sh -c 'NODE_ENV=test bunx jest --watch'",
+    "b:build:raw": "node ../scripts/nostromo-resource-runner.mjs --compile-exclusive --require src -- /bin/sh -c 'NODE_ENV=production bun --bun vite build'"
   },
   "repository": {
     "type": "git",
@@ -130,7 +137,8 @@
     "tailwindcss-radix": "^2.8.0",
     "ts-md5": "^1.3.1",
     "web-vitals": "^3.5.2",
-    "zod": "^3.22.4"
+    "zod": "^3.22.4",
+    "@librechat/vx": "*"
   },
   "devDependencies": {
     "@babel/plugin-transform-runtime": "^7.22.15",

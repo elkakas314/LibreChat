@@ -1,0 +1,111 @@
+{
+  "schema": "libre-chat-vx.nostromo-hybrid.v3",
+  "architecture": "NOSTROMO_HYBRID",
+  "authority": false,
+  "status": "SOURCE_ROUTER_IMPLEMENTED_RUNTIME_UNVERIFIED",
+  "one_active_architecture": true,
+  "local_voice": {
+    "alias": "nostromo-agent-local",
+    "model_selection": "qwen3:4b-instruct-2507-q4_K_M",
+    "size_target": "GPU_VRAM_ADMISSION_REQUIRED",
+    "language_priority": [
+      "es"
+    ],
+    "lifecycle": "OPTIONAL_ON_DEMAND",
+    "unload_policy": "ALLOW_IDLE_UNLOAD",
+    "responsibilities": [
+      "NOSTROMO_AGENT_REASONING_AFTER_HOST_VERIFIED_HANDOFF"
+    ],
+    "authority": false,
+    "required": false
+  },
+  "actions": {
+    "owner": "NOSTROMO_LOCAL_MCP",
+    "enabled_env": "NOSTROMO_MCP_ENABLED",
+    "bootstrap": [
+      "nostromo_estado",
+      "nostromo_herramientas"
+    ],
+    "submit": "governed_mcp_dispatch",
+    "run": "nostromo_tarea_iniciar",
+    "receipt": "nostromo_tarea_estado",
+    "authority": false
+  },
+  "external_targets": {
+    "VX13": "VX13_CANONICAL_FRONTDOOR_WHEN_AVAILABLE"
+  },
+  "control_host_executor_plugin": {
+    "plugin": "MANOJOS3_HOST_CONTROL",
+    "owner": "HOST_CONTROL",
+    "scope": "HOST_EXECUTION_ONLY",
+    "used_for": ["authorized host service and filesystem operations"],
+    "not_used_for": ["semantic routing", "model routing", "NOSTROMO task execution", "nostromo-local MCP"]
+  },
+  "semantic_contract": {
+    "human_route": "ChatGPT OAuth in Chat mode -> semantic router -> host-verified typed handoff -> NOSTROMO AgentClient chooses admitted local/LLM reasoning -> decision router (agreement/ACL/grant) -> MCP -> readback/receipt/Mongo -> LibreChat",
+    "conversation_capability_context": "fresh, read-only, host-authenticated and ACL-filtered summary of NOSTROMO AgentClient capabilities; explanatory only, never executable tools or authority",
+    "handoff_source": "current user-agreed plan read back from the authenticated LibreChat host",
+    "agent_capability_request": "AgentClient may reason through the admitted LLM router, local Qwen/Ollama, and/or request an MCP capability; every MCP invocation passes through the decision router and ToolService ACL",
+    "technical_slots_to_user": 0,
+    "submit_for_context_only": false,
+    "success_requires": [
+      "verified receipt",
+      "current evidence",
+      "readback"
+    ],
+    "ambiguous_effect": "READBACK_BEFORE_RETRY"
+  },
+  "tentacle_hud": {
+    "depends_on_local_voice": false,
+    "depends_on_free_reasoner": false,
+    "structured_sources": [
+      "nostromo_estado",
+      "nostromo_herramientas",
+      "nostromo_tarea_estado",
+      "authenticated_agent_readback",
+      "governed_mcp_receipt"
+    ],
+    "inference_projection": "ProviderStatusView",
+    "source_of_material_truth": "structured-target-readback"
+  },
+  "local_touched": false,
+  "primary_inference": {
+    "owner": "CHATGPT_SIWC",
+    "config": "config/chatgpt_authorized.current.json",
+    "profiles": [
+      "RAPIDO",
+      "NORMAL",
+      "PENSAR",
+      "INVESTIGAR",
+      "VISUALIZAR",
+      "CONTEXTO_LARGO",
+      "VISION"
+    ],
+    "paid_fallback_allowed": false,
+    "local_model_required": false,
+    "live_status": "SOURCE_DISABLED_NO_CONSENT",
+    "authority": false
+  },
+  "optional_reasoning_route": {
+    "owner": "CLOUDFLARE_AI_GATEWAY",
+    "config": "config/cloudflare_ai_gateway.current.json",
+    "automatic_fallback": false,
+    "requires_explicit_admission": true,
+    "live_status": "NO_VERIFICADO"
+  },
+  "local_router": {
+    "owner": "OLLAMA",
+    "model": "qwen3:4b-instruct-2507-q4_K_M",
+    "trigger": "ACTIONABLE_INTENT_OR_EXPLICIT_NOSTROMO_SELECTION",
+    "lifecycle": "ON_DEMAND_KEEP_ALIVE_ZERO",
+    "gpu_required": true,
+    "cpu_fallback": false,
+    "authority": false
+  },
+  "manojos3_litellm": {
+    "role": "OUT_OF_SCOPE_HOST_CONTROL_ONLY",
+    "primary_for_librechat": false,
+    "used_for_nostromo_model_routing": false,
+    "authority": false
+  }
+}

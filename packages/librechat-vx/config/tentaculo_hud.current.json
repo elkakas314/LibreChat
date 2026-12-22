@@ -1,0 +1,67 @@
+{
+  "schema": "libre-chat-vx.tentaculo-hud.v1",
+  "status": "SOURCE_PROJECTION_NOT_INSTALLED",
+  "authority": false,
+  "mode": "CONTEXT_ONLY_CHAT_FIRST",
+  "defaultOpen": false,
+  "targetCards": [
+    {
+      "system": "MANOJOS",
+      "expectedObservedIdentity": "MANOJOS",
+      "readback": {
+        "serverName": "manojos-readonly",
+        "route": "/api/nostromo/targets/manojos/readback",
+        "status": "SOURCE_READY_NOT_INSTALLED",
+        "peerAuthentication": "NOT_CONFIGURED",
+        "unknownUntilAuthenticated": true
+      },
+      "operations": [
+        "health",
+        "readiness",
+        "capabilities",
+        "receipts"
+      ],
+      "access": "EXTERNAL_POLICY"
+    },
+    {
+      "system": "VX13",
+      "routing": "TENTACULO_LINK",
+      "operations": [
+        "health",
+        "UiProjection",
+        "moduleIndex"
+      ],
+      "access": "DESIGN_UNTIL_LINK_LIVE"
+    },
+    {
+      "system": "ORACULO",
+      "routing": "ADVISORY_READ",
+      "operations": [
+        "health",
+        "readiness",
+        "query"
+      ],
+      "access": "READ_ONLY"
+    }
+  ],
+  "hub": {
+    "view": "ON_DEMAND_LOCAL_TREE_AND_FUTURE_TARGETS",
+    "agentProfiles": "CANDIDATE_ONLY",
+    "lazy": true,
+    "localProduct": "NOSTROMO",
+    "localAgent": "nostromo-autonomo",
+    "localMcp": "nostromo-local",
+    "sourceCatalog": "src/hud/nostromoHub.ts",
+    "installed": false,
+    "live": false,
+    "materialVerified": false,
+    "noExecution": true
+  },
+  "rules": [
+    "NO_SECOND_LINK_OR_KERNEL",
+    "SOURCE_NOT_LIVE",
+    "NO_CROSS_TARGET_GRANTS",
+    "EVIDENCE_FRESHNESS_5_MINUTES",
+    "NATIVE_ARTIFACTS_AND_SUBAGENTS_PRIORITY"
+  ]
+}

@@ -697,7 +697,18 @@ const graphTokenController = async (req, res) => {
       throw createOpenIDRefreshOwnershipError('OpenID session tokens are no longer available');
     }
     const exchangeAndSend = async (sendAuthorized) => {
-      const tokenResponse = await getGraphApiToken(req.user, accessToken, scopes);
+      const identityContext = createAuthIdentityContext({
+        user: req.user,
+        tenantId: usesSessionToken ? sessionTokens.tenantId : undefined,
+        openidIssuer: usesSessionToken ? sessionTokens.openidIssuer : undefined,
+      });
+      const tokenResponse = await getGraphApiToken(
+        req.user,
+        accessToken,
+        scopes,
+        true,
+        identityContext,
+      );
       return sendAuthorized(() => res.json(tokenResponse));
     };
     if (usesSessionToken) {

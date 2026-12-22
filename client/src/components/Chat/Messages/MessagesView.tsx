@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useRecoilValue } from 'recoil';
 import { Constants } from 'librechat-data-provider';
@@ -18,6 +18,11 @@ import PendingTurn from './PendingTurn';
 import MessageNav from './MessageNav';
 import { cn } from '~/utils';
 import store from '~/store';
+import { detectResourceChatLens } from '@librechat/vx';
+import { findNostromoProposalReply } from '~/components/VX/state';
+/* NOSTROMO_RESOURCE_CHAT_LENS_V1 */
+const NostromoChatResourceLens = lazy(() => import('~/components/VX/NostromoChatResourceLens'));
+const NostromoObjectiveStatus = lazy(() => import('~/components/VX/NostromoObjectiveStatus'));
 
 function MessagesViewContent({
   messagesTree: _messagesTree,
@@ -47,8 +52,18 @@ function MessagesViewContent({
   const fileMap = useFileMapContext();
   const threadRows = useThreadRows(FLAT_THREAD ? messages : null, conversationId, fileMap);
 
-  const { index, latestMessageDepth } = useChatContext();
+  const { index, latestMessageDepth, ask } = useChatContext();
+  const nostromoAgentId = useRecoilValue(store.conversationAgentIdByIndex(index));
+  const nostromoEndpoint = useRecoilValue(store.effectiveEndpointByIndex(index));
   const isSubmitting = useRecoilValue(store.isSubmittingFamily(index));
+  const resourceChatHint=useMemo(()=>detectResourceChatLens(
+    messages?.slice(-16).map(m=>({isCreatedByUser:m.isCreatedByUser,text:m.text}))??[]
+  ),[messages]);
+  const showResourceChatLens=Boolean(!isSubmitting && nostromoEndpoint==='agents' &&
+    nostromoAgentId && resourceChatHint.state!=='HIDDEN');
+  const nostromoProposalReply=useMemo(()=>findNostromoProposalReply(
+    conversationId,conversation?.spec,conversation?.endpoint,messages,isSubmitting,
+  ),[conversationId,conversation?.spec,conversation?.endpoint,messages,isSubmitting]);
   const { showScrollButton, maximizeChatSpace } = useChatSurface();
   const autoScroll = useAtomValue(autoScrollAtom);
   /** Re-arm from the conversation that owns the RENDERED tree: the Recoil
@@ -72,8 +87,8 @@ function MessagesViewContent({
 
   return (
     <>
-      <div className="relative flex-1 overflow-hidden overflow-y-auto">
-        <div className="relative h-full">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="relative min-h-0 flex-1">
           <div
             className="scrollbar-gutter-stable"
             onScroll={debouncedHandleScroll}
@@ -131,6 +146,15 @@ function MessagesViewContent({
                     messages={messages}
                     maximizeChatSpace={maximizeChatSpace}
                   />
+                  {showResourceChatLens ? (
+                    <Suspense fallback={null}>
+                      <NostromoChatResourceLens
+                        conversationId={conversationId ?? null}
+                        agentId={nostromoAgentId}
+                        messages={messages}
+                      />
+                    </Suspense>
+                  ) : null}
                 </>
               )}
               <div
@@ -154,6 +178,29 @@ function MessagesViewContent({
 
           <MessageNav scrollableRef={scrollableRef} />
         </div>
+      {nostromoProposalReply ? (
+        <Suspense fallback={null}>
+          <div data-testid="nostromo-agreement-dock" className="mx-auto max-h-[35dvh] w-full max-w-3xl shrink-0 overflow-y-auto rounded-t-xl border border-border-medium bg-surface-secondary px-3 py-2">
+            <NostromoObjectiveStatus
+              key={conversationId+':'+nostromoProposalReply}
+              conversationId={conversationId}
+              messages={messages}
+              isSubmitting={isSubmitting}
+              autoPrepareReplyId={nostromoProposalReply}
+              onExplainResult={(sourceId,replyId,receiptRef)=>{
+                if(isSubmitting||replyId!==nostromoProposalReply||!/^nostromo-receipt:[a-f0-9]{64}$/.test(receiptRef))return false;
+                const source=messages?.find(m=>m.messageId===sourceId&&m.isCreatedByUser&&m.conversationId===conversationId);
+                if(!source||source.files?.length||source.quotes?.length||source.manualSkills?.length)return false;
+                return ask({...source,overrideUserMessageId:sourceId},{
+                  isRegenerate:true,targetResponseMessageId:replyId,overrideFiles:[],overrideManualSkills:[],overrideQuotes:[],
+                  overrideClientRequestId:'nostromo-result:'+receiptRef.slice('nostromo-receipt:'.length),
+                })!==false;
+              }}
+            />
+          </div>
+        </Suspense>
+      ) : null}
+
       </div>
     </>
   );

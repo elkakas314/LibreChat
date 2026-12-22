@@ -1,0 +1,73 @@
+{
+  "schema": "libre-chat-vx.official-component-catalog.v1",
+  "observed_at": "2026-10-06",
+  "native": [
+    "agents",
+    "artifacts",
+    "mcp",
+    "mcp_ui_resources",
+    "tool_approval",
+    "skills",
+    "github_skill_sync",
+    "subagents",
+    "background_tool_calls",
+    "resumable_streams",
+    "files",
+    "file_context",
+    "file_search",
+    "projects",
+    "speech",
+    "acl_permissions",
+    "web_search",
+    "ocr",
+    "memory",
+    "ask_user_question",
+    "model_specs",
+    "custom_endpoints"
+  ],
+  "experimental_or_beta": [
+    "agent_plugins",
+    "agent_chains",
+    "scheduled_chats"
+  ],
+  "official_repositories": [
+    {
+      "repo": "LibreChat-AI/LibreChat",
+      "role": "UPSTREAM_CORE",
+      "state": "PINNED"
+    },
+    {
+      "repo": "LibreChat-AI/rag-api",
+      "role": "OPTIONAL_RAG",
+      "state": "CANDIDATE"
+    },
+    {
+      "repo": "LibreChat-AI/code-interpreter",
+      "role": "OPTIONAL_SANDBOX",
+      "state": "CANDIDATE"
+    },
+    {
+      "repo": "LibreChat-AI/admin-panel",
+      "role": "OPTIONAL_ADMIN",
+      "state": "CANDIDATE"
+    },
+    {
+      "repo": "LibreChat-AI/librechat-config-yaml",
+      "role": "REFERENCE_CONFIG",
+      "state": "REFERENCE_ONLY"
+    }
+  ],
+  "extension_mechanisms": [
+    "CONFIG_YAML",
+    "GITHUB_SKILL_SYNC",
+    "DEPLOYMENT_SKILLS",
+    "MCP",
+    "OPENAPI_ACTIONS",
+    "MODEL_SPECS",
+    "CUSTOM_ENDPOINTS",
+    "AGENT_PLUGINS_EXPERIMENTAL",
+    "MINIMAL_OVERLAY"
+  ],
+  "admission_rule": "NATIVE_OR_CONFIG_THEN_SKILL_THEN_MCP_OR_ACTION_THEN_AGENT_PLUGIN_THEN_THIN_WRAPPER_THEN_CUSTOM_CODE",
+  "authority": false
+}

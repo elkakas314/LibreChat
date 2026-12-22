@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nostromo-hybrid.schema.json",
+  "type": "object",
+  "required": [
+    "architecture",
+    "local_voice",
+    "primary_inference",
+    "actions",
+    "authority"
+  ],
+  "properties": {
+    "schema": {
+      "const": "libre-chat-vx.nostromo-hybrid.v3"
+    },
+    "architecture": {
+      "const": "NOSTROMO_HYBRID"
+    },
+    "local_voice": {
+      "type": "object"
+    },
+    "actions": {
+      "type": "object"
+    },
+    "authority": {
+      "const": false
+    },
+    "primary_inference": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true
+}

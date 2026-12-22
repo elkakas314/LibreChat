@@ -5,6 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TConversation } from 'librechat-data-provider';
 import type { Artifact } from '~/common';
+import { vxCockpitOpenAtom } from '~/components/VX/state';
 import { activeSubagentPanel } from '~/components/Chat/Subagents/state';
 import { ChatSurfaceHarness } from 'test/harness';
 import Presentation from './Presentation';
@@ -22,6 +23,9 @@ const renderPresentation = (element: React.ReactElement) => {
 const mockArtifactPanelLabel = 'Artifact panel loaded';
 const mockOpenArtifactLabel = 'Open Artifact';
 const mockChildPanelLabel = 'Child activity panel loaded';
+const mockCockpitPanelLabel = 'NOSTROMO cockpit loaded';
+const mockCloseCockpitLabel = 'Close NOSTROMO cockpit';
+const mockOpenCockpitLabel = 'Open NOSTROMO cockpit';
 const mockOpenChildLabel = 'Open Child Activity';
 const mockSelectAgentConversationLabel = 'Select Agent Conversation';
 const mockStartAgentRunLabel = 'Start Agent Run';
@@ -48,6 +52,18 @@ jest.mock('~/components/Artifacts/Artifacts', () => {
 jest.mock('~/components/Chat/Subagents/SubagentThreadPanel', () => ({
   __esModule: true,
   default: () => <aside>{mockChildPanelLabel}</aside>,
+}));
+
+jest.mock('~/components/VX/VXCockpitBridge', () => ({
+  __esModule: true,
+  default: ({ onClose }: { onClose?: () => void }) => (
+    <aside>
+      {mockCockpitPanelLabel}
+      <button type="button" onClick={onClose}>
+        {mockCloseCockpitLabel}
+      </button>
+    </aside>
+  ),
 }));
 
 jest.mock('~/components/Chat/Input/Files/DragDropWrapper', () => ({
@@ -136,6 +152,15 @@ const OpenSubagentPanel = () => {
   );
 };
 
+const OpenCockpitPanel = () => {
+  const setOpen = useSetAtom(vxCockpitOpenAtom);
+  return (
+    <button type="button" onClick={() => setOpen(true)}>
+      {mockOpenCockpitLabel}
+    </button>
+  );
+};
+
 const SelectAgentConversation = () => {
   const setConversation = useSetRecoilState(store.conversationByIndex(0));
   return (
@@ -164,6 +189,24 @@ const StartAgentRun = () => {
 };
 
 describe('Presentation Artifact loading', () => {
+  it('opens and closes the VX cockpit through the shared side-panel slot', async () => {
+    renderPresentation(
+      <ChatSurfaceHarness>
+        <RecoilRoot>
+          <Presentation>
+            <OpenCockpitPanel />
+          </Presentation>
+        </RecoilRoot>
+      </ChatSurfaceHarness>,
+    );
+
+    expect(screen.queryByText(mockCockpitPanelLabel)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: mockOpenCockpitLabel }));
+    expect(await screen.findByText(mockCockpitPanelLabel)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: mockCloseCockpitLabel }));
+    expect(screen.queryByText(mockCockpitPanelLabel)).not.toBeInTheDocument();
+  });
+
   it('loads the Artifact panel bundle only when the panel is opened', async () => {
     const testGlobal = globalThis as typeof globalThis & {
       presentationArtifactModuleEvaluations?: number;
